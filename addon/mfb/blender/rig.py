@@ -150,11 +150,12 @@ def read_raw(arm, rt: _Runtime) -> np.ndarray:
 
 
 def _eye_aim_gui(arm, rt: _Runtime, gui: np.ndarray) -> np.ndarray:
-    """Blend the eye controls toward the eye aim target, by the aim control's look_at switch."""
-    aim = bpy.data.objects.get(arm.get(PROP_AIM_NAME, ""))
-    if aim is None:
+    """Blend the eye controls toward the eye aim target, by the board's look at switch knob (or, on
+    boards made before it, the aim control's look_at property)."""
+    points = aim_points(arm)
+    if points is None:
         return gui
-    weight = float(aim.get(PROP_AIM_SWITCH, 0.0))
+    weight = look_at(arm)
     if weight <= 0.0:
         return gui
     root_pb = _face_root(arm) or arm.pose.bones.get("head")
@@ -163,16 +164,13 @@ def _eye_aim_gui(arm, rt: _Runtime, gui: np.ndarray) -> np.ndarray:
     root_world = arm.matrix_world @ root_pb.matrix
     rest_root = root_pb.bone.matrix_local
     to_root = root_world.inverted()
-    targets = [c for c in aim.children if c.name.startswith(("CTRL_L_eyeAim", "CTRL_R_eyeAim"))]
-    by_side = {("L" if "_L_" in c.name else "R"): c for c in targets}
     out = gui.copy()
     for side, bone_name, (gx, gy) in zip(("L", "R"), EYE_BONES, rt.eye_gui):
         eye = arm.data.bones.get(bone_name)
-        target = by_side.get(side, aim)
         if eye is None or gx < 0 or gy < 0:
             continue
         eye_local = rest_root.inverted() @ eye.head_local
-        tgt_local = to_root @ target.matrix_world.translation
+        tgt_local = to_root @ points[side]
         d = rest_root.to_3x3() @ (tgt_local - eye_local)   # back in character axes at rest
         left, up, front = d.x, d.z, -d.y
         yaw = math.degrees(math.atan2(left, max(front, 1e-6)))
@@ -180,6 +178,20 @@ def _eye_aim_gui(arm, rt: _Runtime, gui: np.ndarray) -> np.ndarray:
         out[gx] = (1 - weight) * gui[gx] + weight * float(np.clip(yaw / EYE_YAW, -1, 1))
         out[gy] = (1 - weight) * gui[gy] + weight * float(np.clip(pitch / EYE_PITCH, -1, 1))
     return out
+
+
+def aim_points(arm) -> dict | None:
+    """Where each eye looks when Eyes Look at Aim is on: world positions per side ("L", "R"), from the
+    board's eye aim bones, or from the eye aim objects of rigs made before them."""
+    board = bpy.data.objects.get(arm.get(PROP_BOARD_NAME, ""))
+    if faceboard.has_eye_aim(board):
+        return {s: board.matrix_world @ board.pose.bones[n].head for s, n in faceboard.AIM_EYES.items()}
+    aim = bpy.data.objects.get(arm.get(PROP_AIM_NAME, ""))
+    if aim is None:
+        return None
+    by_side = {("L" if "_L_" in c.name else "R"): c for c in aim.children
+               if c.name.startswith(("CTRL_L_eyeAim", "CTRL_R_eyeAim"))}
+    return {s: by_side.get(s, aim).matrix_world.translation for s in ("L", "R")}
 
 
 # --------------------------------------------------------------------------- outputs
@@ -329,10 +341,65 @@ def _add_switch(obj, prop: str, value: float, description: str) -> None:
     ui.update(min=0.0, max=1.0, soft_min=0.0, soft_max=1.0, description=description)
 
 
-def _follow_head(obj, arm, bone_name: str) -> None:
-    """Child Of the head bone, with influence driven by the object's follow_head switch."""
-    _add_switch(obj, PROP_FOLLOW, 1.0, "1: follow the head bone. 0: stay where it is in the world")
-    con = obj.constraints.new("CHILD_OF")
+def follow_switch(arm, which: str):
+    """The face board's follow head switch knob for 'board' or 'aim' (a pose bone), or None."""
+    board = bpy.data.objects.get(arm.get(PROP_BOARD_NAME, ""))
+    if board is None:
+        return None
+    name = faceboard.SWITCHES[0 if which == "board" else 1]
+    return board.pose.bones.get(name) if name in board.get(faceboard.PROP_SWITCHES, []) else None
+
+
+def look_switch(arm):
+    """The face board's look at switch knob (a pose bone), or None on boards made before it."""
+    board = bpy.data.objects.get(arm.get(PROP_BOARD_NAME, ""))
+    if board is None:
+        return None
+    name = faceboard.SWITCHES[2]
+    return board.pose.bones.get(name) if name in board.get(faceboard.PROP_SWITCHES, []) else None
+
+
+def look_at(arm) -> float:
+    """Eyes Look at Aim, 0 (the board drives the eyes) to 1 (the eyes look at the aim targets)."""
+    switch = look_switch(arm)
+    if switch is not None:
+        return min(max(switch.location[1] / switch.id_data[faceboard.PROP_SWITCH_UNIT], 0.0), 1.0)
+    aim = bpy.data.objects.get(arm.get(PROP_AIM_NAME, ""))
+    return float(aim.get(PROP_AIM_SWITCH, 0.0)) if aim is not None else 0.0
+
+
+def set_look_at(arm, value: float) -> None:
+    switch = look_switch(arm)
+    if switch is not None:
+        switch.location[1] = value * switch.id_data[faceboard.PROP_SWITCH_UNIT]
+        return
+    aim = bpy.data.objects.get(arm.get(PROP_AIM_NAME, ""))
+    if aim is not None:
+        aim[PROP_AIM_SWITCH] = value
+
+
+def follow_constraint(obj):
+    """The Child Of constraint that makes the board or the eye aim follow the head, or None. The
+    board's sits on its root bone (boards made before the switch knobs have it on the object), the
+    eye aim's on its frame bone (given as a pose bone) or on the eye aim object."""
+    if isinstance(obj, bpy.types.PoseBone):
+        return obj.constraints.get("mfb_follow_head")
+    root = obj.pose.bones.get(faceboard.ROOT) if obj.type == "ARMATURE" else None
+    for owner in ((root, obj) if root is not None else (obj,)):
+        con = owner.constraints.get("mfb_follow_head")
+        if con is not None:
+            return con
+    return None
+
+
+def _follow_head(obj, arm, bone_name: str, switch=None, owner=None) -> None:
+    """Child Of the head bone, with influence driven by a face board switch knob (0 at its slider's
+    start, 1 at its end), or else by the object's own follow_head property. On the board it goes on
+    the root bone, as the board's own knob can't drive its object's transform (a dependency loop)."""
+    if owner is None:
+        owner = obj.pose.bones[faceboard.ROOT] if switch is not None and switch.id_data == obj else obj
+    con = owner.constraints.new("CHILD_OF")
+    con.owner_space = con.target_space = "WORLD"            # a bone's default is pose space
     con.name = "mfb_follow_head"
     con.target = arm
     con.subtarget = bone_name
@@ -340,15 +407,87 @@ def _follow_head(obj, arm, bone_name: str) -> None:
     con.inverse_matrix = (arm.matrix_world @ pb.bone.matrix_local).inverted()
     fc = con.driver_add("influence")
     drv = fc.driver
-    drv.type = "AVERAGE"
     var = drv.variables.new()
     var.name = "follow"
-    var.targets[0].id = obj
-    var.targets[0].data_path = f'["{PROP_FOLLOW}"]'
+    if switch is not None:
+        board = switch.id_data
+        switch.location[1] = board[faceboard.PROP_SWITCH_UNIT]          # switched on
+        var.targets[0].id = board
+        var.targets[0].data_path = f'pose.bones["{switch.name}"].location[1]'
+        drv.type = "SCRIPTED"
+        drv.expression = f"follow / {board[faceboard.PROP_SWITCH_UNIT]!r}"
+    else:
+        _add_switch(obj, PROP_FOLLOW, 1.0, "1: follow the head bone. 0: stay where it is in the world")
+        drv.type = "AVERAGE"
+        var.targets[0].id = obj
+        var.targets[0].data_path = f'["{PROP_FOLLOW}"]'
+
+
+def _driven_by_switch(owner, path: str, switch, expression: str, index: int = -1) -> None:
+    fc = owner.driver_add(path, index) if index >= 0 else owner.driver_add(path)
+    drv = fc.driver
+    drv.type = "SCRIPTED"
+    var = drv.variables.new()
+    var.name = "v"
+    var.targets[0].id = switch.id_data
+    var.targets[0].data_path = f'pose.bones["{switch.name}"].location[1]'
+    drv.expression = expression
+
+
+def _look_lines(board, arm, collection) -> list:
+    """A line from each eye to its ring, as Epic's look direction lines: two points, one hooked to the
+    eye bone and one to the ring bone."""
+    lines = []
+    for side, eye in zip(("L", "R"), EYE_BONES):
+        ring = board.pose.bones[faceboard.AIM_EYES[side]]
+        ends = ((arm, arm.pose.bones[eye]), (board, ring))
+        me = bpy.data.meshes.new(f"MFB_{side}_lookDirection")
+        me.from_pydata([tuple(o.matrix_world @ pb.head) for o, pb in ends], [(0, 1)], [])
+        obj = bpy.data.objects.new(f"MFB_{side}_lookDirection", me)
+        collection.objects.link(obj)
+        for i, (o, pb) in enumerate(ends):
+            hook = obj.modifiers.new(f"{side}_{i}", "HOOK")
+            hook.object, hook.subtarget = o, pb.name
+            hook.vertex_indices_set([i])
+            hook.matrix_inverse = (o.matrix_world @ pb.matrix).inverted()   # bound where it is now
+            hook.falloff_type = "NONE"
+        obj.hide_select = True
+        obj.hide_render = True
+        obj.show_in_front = True
+        lines.append(obj)
+    return lines
+
+
+def _wire_eye_aim(board, arm, look, aim_follow, follow_bone, offsets: dict, drawing, lines=()) -> None:
+    """Show the eye aim and the look lines only while the look at switch is on (as Epic's), let the
+    convergence switch pull the rings to the frame's centre, and make the frame follow the head."""
+    unit = board[faceboard.PROP_SWITCH_UNIT]
+    hidden = f"v < {unit * 1e-3!r}"
+    bones_hide = "hide" in bpy.types.PoseBone.bl_rna.properties        # Blender 5: on the pose bone
+    names = [faceboard.AIM, *faceboard.AIM_EYES.values()]
+    if faceboard.CONVERGENCE in board.pose.bones:
+        names.append(faceboard.CONVERGENCE)
+    for n in names:
+        if bones_hide:
+            _driven_by_switch(board, f'pose.bones["{n}"].hide', look, hidden)
+        else:
+            _driven_by_switch(board.data, f'bones["{n}"].hide', look, hidden)
+    for obj in (drawing, *lines):
+        if obj is not None:
+            _driven_by_switch(obj, "hide_viewport", look, hidden)
+    conv = board.pose.bones.get(faceboard.CONVERGENCE)
+    if conv is not None:
+        cu = conv[faceboard.PROP_SWITCH_UNIT]
+        for side, dx in offsets.items():
+            _driven_by_switch(board, f'pose.bones["{faceboard.AIM_OFFSET[side]}"].location', conv,
+                              f"-v / {cu!r} * {dx!r}", index=0)
+    if follow_bone:
+        _follow_head(board, arm, follow_bone, aim_follow, owner=board.pose.bones[faceboard.AIM])
 
 
 def build_eye_aim(arm, collection, eye_distance: float = 0.35) -> bpy.types.Object | None:
-    """Eye aim controls: a centre control in front of the face with one target per eye."""
+    """Eye aim controls of rigs whose board has no eye aim bones: empties, a centre control in front
+    of the face with one target per eye, and a look_at switch on the centre one."""
     eyes = [arm.data.bones.get(n) for n in EYE_BONES]
     if not all(eyes):
         return None
@@ -398,15 +537,27 @@ def setup_rig(arm: bpy.types.Object, collection: bpy.types.Collection, lod: int 
         for name in dna.definition.animated_map_names:
             root[map_attr_name(name)] = 0.0
 
-    aim = build_eye_aim(arm, collection)
-    if aim is not None:
-        arm[PROP_AIM_NAME] = aim.name
     follow_bone = "head" if "head" in arm.pose.bones else (FACE_ROOT if root is not None else None)
+    look = look_switch(arm)
+    eyes = [arm.data.bones.get(n) for n in EYE_BONES]
+    if look is not None and all(eyes):
+        # the eye aim as bones of the board, picked in Pose Mode with the knobs
+        mw = arm.matrix_world
+        left, right = mw @ eyes[0].head_local, mw @ eyes[1].head_local
+        made = faceboard.build_eye_aim(board, (left + right) / 2 + Vector((0.0, -0.35, 0.0)), left, right, collection)
+        bpy.context.view_layer.update()
+        lines = _look_lines(board, arm, collection)
+        _wire_eye_aim(board, arm, look, follow_switch(arm, "aim"), follow_bone, made["offsets"], made["drawing"], lines)
+        aim = None
+    else:
+        aim = build_eye_aim(arm, collection)
+        if aim is not None:
+            arm[PROP_AIM_NAME] = aim.name
     if follow_bone:
         bpy.context.view_layer.update()
-        _follow_head(board, arm, follow_bone)
+        _follow_head(board, arm, follow_bone, follow_switch(arm, "board"))
         if aim is not None:
-            _follow_head(aim, arm, follow_bone)
+            _follow_head(aim, arm, follow_bone, follow_switch(arm, "aim"))
 
     arm[PROP_RIG] = True
     _runtimes.pop(arm.name, None)
@@ -446,7 +597,8 @@ def key_face_board(arm, frame: int | None = None) -> int:
                     count += 1
     aim = bpy.data.objects.get(arm.get(PROP_AIM_NAME, ""))
     if aim is not None:
-        aim.keyframe_insert(f'["{PROP_AIM_SWITCH}"]', frame=frame)
+        if PROP_AIM_SWITCH in aim:
+            aim.keyframe_insert(f'["{PROP_AIM_SWITCH}"]', frame=frame)
         for obj in (aim, *aim.children):
             obj.keyframe_insert("location", frame=frame)
             count += 1

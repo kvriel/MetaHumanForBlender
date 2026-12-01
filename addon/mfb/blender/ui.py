@@ -6,12 +6,12 @@ from pathlib import Path
 
 import bpy
 import bpy.utils.previews
-from bpy.props import (BoolProperty, BoolVectorProperty, CollectionProperty, EnumProperty,
+from bpy.props import (BoolProperty, BoolVectorProperty, CollectionProperty, EnumProperty, FloatProperty,
                        IntProperty, PointerProperty, StringProperty)
 
 from ..dna.reader import DNAError, read_dna
 from . import assemble as asm
-from . import rig
+from . import faceboard, rig
 from .menu import _prefs
 
 LOD_COUNT = 8
@@ -256,8 +256,10 @@ class MFB_OT_reset_face(bpy.types.Operator):
             if obj.type == "ARMATURE" and obj.get(rig.PROP_RIG):
                 board = bpy.data.objects.get(obj.get(rig.PROP_BOARD_NAME, ""))
                 if board:
+                    switches = set(board.get(faceboard.PROP_SWITCHES, []))
                     for pb in board.pose.bones:
-                        pb.location = (0.0, 0.0, 0.0)
+                        if pb.name not in switches:          # the follow head switches keep their setting
+                            pb.location = (0.0, 0.0, 0.0)
                 rig.update_rig(obj, force=True)
         return {"FINISHED"}
 
@@ -415,11 +417,20 @@ class MFB_PT_face(bpy.types.Panel):
             board = bpy.data.objects.get(arm.get(rig.PROP_BOARD_NAME, ""))
             aim = bpy.data.objects.get(arm.get(rig.PROP_AIM_NAME, ""))
             col = box.column(align=True)
-            if aim is not None:
+            look = rig.look_switch(arm)
+            if look is not None:                         # the look at switch knob on the face board
+                col.prop(look, "mfb_switch", text="Eyes Look at Aim", slider=True)
+            elif aim is not None and rig.PROP_AIM_SWITCH in aim:
                 col.prop(aim, f'["{rig.PROP_AIM_SWITCH}"]', text="Eyes Look at Aim", slider=True)
-                col.prop(aim, f'["{rig.PROP_FOLLOW}"]', text="Aim Follows Head", slider=True)
-            if board is not None:
-                col.prop(board, f'["{rig.PROP_FOLLOW}"]', text="Board Follows Head", slider=True)
+            conv = board.pose.bones.get(faceboard.CONVERGENCE) if board is not None else None
+            if conv is not None:                         # under the eye aim frame
+                col.prop(conv, "mfb_switch", text="Convergence", slider=True)
+            for which, obj, label in (("aim", aim, "Aim Follows Head"), ("board", board, "Board Follows Head")):
+                switch = rig.follow_switch(arm, which)
+                if switch is not None:                   # the switch knob on the face board
+                    col.prop(switch, "mfb_switch", text=label, slider=True)
+                elif obj is not None and rig.PROP_FOLLOW in obj:
+                    col.prop(obj, f'["{rig.PROP_FOLLOW}"]', text=label, slider=True)
         row = layout.row(align=True)
         row.operator("mfb.key_face", icon="KEY_HLT")
         row.operator("mfb.reset_face", icon="LOOP_BACK")
@@ -430,6 +441,21 @@ CLASSES = (MFB_MeshItem, MFB_AssemblerSettings, MFB_OT_load_folder, MFB_OT_refre
            MFB_OT_reset_face, MFB_OT_key_face, MFB_OT_set_drive, MFB_UL_meshes, MFB_PT_assembler, MFB_PT_face)
 
 
+def _switch_unit(pb) -> float:
+    return pb.get(faceboard.PROP_SWITCH_UNIT) or pb.id_data.get(faceboard.PROP_SWITCH_UNIT, 0.0)
+
+
+def _get_switch(pb) -> float:
+    unit = _switch_unit(pb)
+    return pb.location[1] / unit if unit else 0.0
+
+
+def _set_switch(pb, value: float) -> None:
+    unit = _switch_unit(pb)
+    if unit:
+        pb.location[1] = min(max(value, 0.0), 1.0) * unit
+
+
 def register():
     global _previews
     _previews = bpy.utils.previews.new()
@@ -437,10 +463,14 @@ def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.mfb_assembler = PointerProperty(type=MFB_AssemblerSettings)
+    # a face board switch knob's position as 0..1, for the Face Rig panel (the knob itself holds the value)
+    bpy.types.PoseBone.mfb_switch = FloatProperty(name="Switch", min=0.0, max=1.0, get=_get_switch,
+                                                  set=_set_switch, description="0: off. 1: on")
 
 
 def unregister():
     global _previews
+    del bpy.types.PoseBone.mfb_switch
     del bpy.types.Scene.mfb_assembler
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

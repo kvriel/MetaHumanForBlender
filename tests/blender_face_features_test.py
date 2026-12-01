@@ -49,12 +49,16 @@ unit = board["mfb_board_unit"]
 from mfb.dna.reader import read_dna as _read  # noqa: E402
 _gui = _read(rig.head_dna_path(arm), geometry=False).definition.gui_control_names
 _controls = {g.rpartition(".")[0] for g in _gui}
-check(f"face board has a knob for each of the {len(_controls)} board controls",
-      {pb.name for pb in board.pose.bones} == _controls)
+_switches = set(board["mfb_switches"])
+_aim_bones = {"CTRL_C_eyesAim", "CTRL_L_eyeAim", "CTRL_R_eyeAim", "MFB_L_eyeAim_offset", "MFB_R_eyeAim_offset"}
+check(f"face board has a knob for each of the {len(_controls)} board controls, plus the switches and the eye aim",
+      {pb.name for pb in board.pose.bones} == _controls | _switches | _aim_bones | {"MFB_board_root"}
+      and _switches == {"CTRL_faceGUIfollowHead", "CTRL_eyesAimFollowHead", "CTRL_lookAtSwitch",
+                        "CTRL_convergenceSwitch"})
 check("every GUI control is on a knob", min(list(board["mfb_gui_map"])[0::2]) >= 0)
 _shaped = sum(1 for pb in board.pose.bones if pb.custom_shape and pb.custom_shape.name.startswith("WGT_" + board.name))
-check(f"knobs have the board's knob shapes ({_shaped} of {len(board.pose.bones)})", _shaped == len(board.pose.bones))
-_children = [o for o in bpy.data.objects if o.parent == board]
+check(f"knobs have the board's knob shapes ({_shaped} of {len(board.pose.bones) - 3})", _shaped == len(board.pose.bones) - 3)
+_children = [o for o in bpy.data.objects if o.parent == board and not o.name.endswith("_convergence")]
 check("the board's drawing and labels are one object (one parent line)", [o.type for o in _children] == ["MESH"])
 
 board.pose.bones["CTRL_C_jaw"].location.y = unit
@@ -75,37 +79,122 @@ arm[rig.PROP_DRIVE] = "BOARD"
 rig._on_update()
 check("back to board mode resets jaw", abs(jaw.rotation_euler.x) < 1e-6)
 
-# eye aim: target 25 cm to the character's left and 10 cm up, 35 cm in front
-aim = bpy.data.objects[arm[rig.PROP_AIM_NAME]]
-aim[rig.PROP_AIM_SWITCH] = 1.0
-aim.location.x += 0.10
-aim.location.z += 0.06
+# eye aim: bones of the board, shown while the look at switch is on; target 10 cm to the side and 6 cm up
+check("look at switch knob on the board, starting off", rig.look_switch(arm) is not None and rig.look_at(arm) == 0.0)
+_aim = board.pose.bones["CTRL_C_eyesAim"]
+_shown = ["CTRL_C_eyesAim", "CTRL_L_eyeAim", "CTRL_R_eyeAim", "CTRL_convergenceSwitch"]
+_conv_drawing = bpy.data.objects[f"{board.name}_convergence"]
+def _hidden(n):
+    pb = board.pose.bones[n]
+    return pb.hide if hasattr(pb, "hide") else pb.bone.hide
+bpy.context.view_layer.update()
+check("eye aim and look lines hidden while the switch is off", all(_hidden(n) for n in _shown) and _conv_drawing.hide_viewport
+      and all(bpy.data.objects[f"MFB_{s}_lookDirection"].hide_viewport for s in "LR"))
+rig.look_switch(arm).mfb_switch = 1.0
+check("panel slider moves the look at knob", abs(rig.look_at(arm) - 1.0) < 1e-6)
+bpy.context.view_layer.update()
+check("eye aim (frame, rings, convergence) shown while the switch is on",
+      not any(_hidden(n) for n in _shown) and not _conv_drawing.hide_viewport)
+_aim.location.x += 0.10          # bone X: world X; bone Y: world Z
+_aim.location.y += 0.06
 bpy.context.view_layer.update()
 rig._on_update()
 bpy.context.view_layer.update()
-for side, bone in (("L", "FACIAL_L_Eye"), ("R", "FACIAL_R_Eye")):
-    pb = arm.pose.bones[bone]
-    rest = pb.bone.matrix_local.to_3x3()
-    pose = pb.matrix.to_3x3()
-    fwd = (pose @ rest.inverted() @ Vector((0, -1, 0))).normalized()
-    eye_pos = arm.matrix_world @ pb.head
-    target = next(c for c in aim.children if c.name.startswith(f"CTRL_{side}_eyeAim")).matrix_world.translation
-    want = (target - eye_pos).normalized()
-    err = math.degrees(fwd.angle(want))
-    print(f"  {side} eye: forward {tuple(round(v, 3) for v in fwd)}, error to target {err:.1f}°")
-    check(f"{side} eye looks at its aim target (within 6°)", err < 6.0)
+def _eye_errors():
+    out = {}
+    for side, bone in (("L", "FACIAL_L_Eye"), ("R", "FACIAL_R_Eye")):
+        pb = arm.pose.bones[bone]
+        rest = pb.bone.matrix_local.to_3x3()
+        fwd = (pb.matrix.to_3x3() @ rest.inverted() @ Vector((0, -1, 0))).normalized()
+        want = (rig.aim_points(arm)[side] - arm.matrix_world @ pb.head).normalized()
+        out[side] = math.degrees(fwd.angle(want))
+    return out
+for side, err in _eye_errors().items():
+    print(f"  {side} eye: error to target {err:.1f}°")
+    check(f"{side} eye looks at its aim ring (within 6°)", err < 6.0)
+# the look lines: from each eye to its ring, shown with the eye aim
+_dg = bpy.context.evaluated_depsgraph_get()
+for side, eye in (("L", "FACIAL_L_Eye"), ("R", "FACIAL_R_Eye")):
+    line = bpy.data.objects[f"MFB_{side}_lookDirection"]
+    me = line.evaluated_get(_dg).data
+    a, b = (line.matrix_world @ v.co for v in me.vertices)
+    eye_pos = arm.matrix_world @ arm.pose.bones[eye].head
+    check(f"{side} look line runs from the eye to its ring, shown",
+          (a - eye_pos).length < 1e-4 and (b - rig.aim_points(arm)[side]).length < 1e-4 and not line.hide_viewport)
+# the rings stay inside the red frame: pushed far out, a ring stops with its edge at the frame's line
+_ring = board.pose.bones["CTRL_L_eyeAim"]
+_ring.location = (1.0, 1.0, 0.0)
+bpy.context.view_layer.update()
+_in_frame = (board.matrix_world @ _aim.matrix).inverted() @ (board.matrix_world @ _ring.head)
+_lim = _ring.constraints["mfb_inside_frame"]
+check(f"a ring pushed out stays inside the frame ({_in_frame.x * 100:.1f}, {_in_frame.y * 100:.1f} cm from its centre)",
+      abs(_in_frame.x - _lim.max_x) < 1e-4 and abs(_in_frame.y - _lim.max_y) < 1e-4)
+_ring.location = (-1.0, -1.0, 0.0)
+bpy.context.view_layer.update()
+_in_frame = (board.matrix_world @ _aim.matrix).inverted() @ (board.matrix_world @ _ring.head)
+check("... on the other side too", abs(_in_frame.x - _lim.min_x) < 1e-4 and abs(_in_frame.y - _lim.min_y) < 1e-4)
+_ring.location = (0.0, 0.0, 0.0)
+bpy.context.view_layer.update()
+rig._on_update()
+# convergence: at 1 both rings move to the frame's centre and the eyes turn in to it
+_ring_l0 = rig.aim_points(arm)["L"].copy()
+_conv = board.pose.bones["CTRL_convergenceSwitch"]
+_conv.mfb_switch = 1.0
+bpy.context.view_layer.update()
+rig._on_update()
+bpy.context.view_layer.update()
+_centre = board.matrix_world @ _aim.head
+_pts = rig.aim_points(arm)
+check("convergence at 1 brings both rings to the frame's centre",
+      (_pts["L"] - _centre).length < 1e-4 and (_pts["R"] - _centre).length < 1e-4 and (_ring_l0 - _centre).length > 0.02)
+for side, err in _eye_errors().items():
+    check(f"... and the {side} eye looks at the centre (within 6°)", err < 6.0)
+_conv.mfb_switch = 0.0
+bpy.context.view_layer.update()
+check("convergence back at 0 puts the rings back", (rig.aim_points(arm)["L"] - _ring_l0).length < 1e-4)
 
 # follow head: rotate the head bone, board and aim should move with it
-board_before = board.matrix_world.translation.copy()
+_drawing = _children[0]
+board_before = _drawing.matrix_world.translation.copy()
+knob_before = (board.matrix_world @ board.pose.bones["CTRL_C_jaw"].head).copy()
+def _on_drawing():          # the jaw knob in the drawing's space: the same while the board moves as one
+    return _drawing.matrix_world.inverted() @ board.matrix_world @ board.pose.bones["CTRL_C_jaw"].head
+knob_on_drawing = _on_drawing()
 arm.pose.bones["head"].rotation_euler = (0.0, 0.0, math.radians(30)) if "head" in arm.pose.bones else (0, 0, 0)
 bpy.context.view_layer.update()
-moved = (board.matrix_world.translation - board_before).length
-check(f"face board follows head ({moved * 100:.1f} cm moved)", moved > 0.02)
-board["follow_head"] = 0.0
-board.update_tag()
+moved = (_drawing.matrix_world.translation - board_before).length
+drift = (_on_drawing() - knob_on_drawing).length
+check(f"face board follows head ({moved * 100:.1f} cm moved, knobs stay on the drawing: {drift * 1000:.3f} mm off)",
+      moved > 0.02 and drift < 1e-4)
+def _aim_world():
+    return board.matrix_world @ _aim.head
+arm.pose.bones["head"].rotation_euler = (0, 0, 0)
 bpy.context.view_layer.update()
-print("  influence now", board.constraints["mfb_follow_head"].influence)
-check("follow_head = 0 leaves the board in place",
-      (board.matrix_world.translation - board_before).length < 1e-4)
+aim_rest = _aim_world().copy()
+arm.pose.bones["head"].rotation_euler = (0.0, 0.0, math.radians(30))
+bpy.context.view_layer.update()
+check(f"eye aim follows head ({(_aim_world() - aim_rest).length * 100:.1f} cm moved)",
+      (_aim_world() - aim_rest).length > 0.02)
+# the board's switch knobs: slid to 0, the board and the aim stay where they are in the world
+sw_board = rig.follow_switch(arm, "board")
+sw_aim = rig.follow_switch(arm, "aim")
+check("switch knobs start on (1)", abs(sw_board.mfb_switch - 1) < 1e-6 and abs(sw_aim.mfb_switch - 1) < 1e-6)
+sw_board.location.y = 0.0
+bpy.context.view_layer.update()
+print("  influence now", rig.follow_constraint(board).influence)
+check("face GUI follow head switch at 0 leaves the board in place",
+      (_drawing.matrix_world.translation - board_before).length < 1e-4
+      and (board.matrix_world @ board.pose.bones["CTRL_C_jaw"].head - knob_before).length < 1e-4)
+check("... and leaves the aim following", (_aim_world() - aim_rest).length > 0.02)
+sw_aim.mfb_switch = 0.0
+bpy.context.view_layer.update()
+check("eyes aim follow head switch at 0 leaves the aim in place",
+      (_aim_world() - aim_rest).length < 1e-4)
+sw_board.mfb_switch = 0.5
+bpy.context.view_layer.update()
+check("switch half way: influence 0.5", abs(rig.follow_constraint(board).influence - 0.5) < 1e-5)
+bpy.ops.mfb.reset_face()
+check("Reset Face keeps the switches", abs(sw_board.mfb_switch - 0.5) < 1e-6 and abs(sw_aim.mfb_switch) < 1e-6
+      and abs(rig.look_at(arm) - 1.0) < 1e-6)
 
 print("key board:", rig.key_face_board(arm, frame=10), "channels keyed")

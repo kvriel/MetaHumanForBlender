@@ -50,6 +50,9 @@ class Control:
 class Board:
     controls: dict[str, Control]
     drawing: list[MeshData]              # everything else: frames, outlines, labels
+    # the convergence switch, which Epic parks in front of the board and hangs under the eye aim
+    convergence: dict[str, Control] = field(default_factory=dict)
+    convergence_drawing: list[MeshData] = field(default_factory=list)
 
 
 class _Node:
@@ -255,13 +258,16 @@ def read_board(path: str | Path) -> Board:
             walk(c, control)
 
     walk(root, None)
-    # keep what lies on the board's plane: Epic parks a convergence switch well in front of it
+    # the board is what lies on its plane: Epic parks the convergence switch well in front of it
+    conv, conv_drawing = {}, []
     if controls:
         plane = float(np.median([c.rest[2, 3] for c in controls.values()]))
         near = lambda md: abs(float(np.median(md.verts[:, 2])) - plane) < PLANE_TOLERANCE
-        controls = {n: c for n, c in controls.items() if abs(c.rest[2, 3] - plane) < PLANE_TOLERANCE}
+        conv = {n: c for n, c in controls.items() if abs(c.rest[2, 3] - plane) >= PLANE_TOLERANCE}
+        controls = {n: c for n, c in controls.items() if n not in conv}
+        conv_drawing = [md for md in drawing if not near(md)]
         drawing = [md for md in drawing if near(md)]
-    return Board(controls, drawing)
+    return Board(controls, drawing, conv, conv_drawing)
 
 
 def _find_ctrl(node: _Node) -> _Node:
@@ -317,31 +323,45 @@ def _unpack_meshes(prefix: str, data) -> list[MeshData]:
     return meshes
 
 
+def _pack_controls(prefix: str, controls: dict[str, Control], out: dict):
+    names = list(controls)
+    out[f"{prefix}_names"] = np.array(names)
+    out[f"{prefix}_rest"] = np.array([controls[n].rest for n in names], np.float64).reshape(-1, 4, 4)
+    out[f"{prefix}_frame"] = np.array([controls[n].frame for n in names], np.float64).reshape(-1, 4, 4)
+    out[f"{prefix}_stored"] = np.array([controls[n].stored for n in names], np.float64).reshape(-1, 4, 4)
+    out[f"{prefix}_limits"] = np.array([controls[n].limits for n in names], np.float64).reshape(-1, 2, 2)
+    out[f"{prefix}_shape_counts"] = np.array([len(controls[n].shape) for n in names], np.int32)
+    _pack_meshes(f"{prefix}_shape" if prefix != "control" else "shape",
+                 [m for n in names for m in controls[n].shape], out)
+
+
+def _unpack_controls(prefix: str, data) -> dict[str, Control]:
+    if f"{prefix}_names" not in data:
+        return {}
+    shapes = _unpack_meshes(f"{prefix}_shape" if prefix != "control" else "shape", data)
+    controls: dict[str, Control] = {}
+    k = 0
+    for i, name in enumerate(data[f"{prefix}_names"]):
+        n = int(data[f"{prefix}_shape_counts"][i])
+        lim = data[f"{prefix}_limits"][i]
+        controls[str(name)] = Control(str(name), data[f"{prefix}_rest"][i], data[f"{prefix}_frame"][i],
+                                      ((float(lim[0][0]), float(lim[0][1])), (float(lim[1][0]), float(lim[1][1]))),
+                                      shapes[k:k + n], data[f"{prefix}_stored"][i])
+        k += n
+    return controls
+
+
 def save_board(board: Board, path: str | Path) -> None:
     out: dict = {}
-    names = list(board.controls)
-    out["control_names"] = np.array(names)
-    out["control_rest"] = np.array([board.controls[n].rest for n in names], np.float64)
-    out["control_frame"] = np.array([board.controls[n].frame for n in names], np.float64)
-    out["control_stored"] = np.array([board.controls[n].stored for n in names], np.float64)
-    out["control_limits"] = np.array([board.controls[n].limits for n in names], np.float64)
-    shapes = [m for n in names for m in board.controls[n].shape]
-    out["control_shape_counts"] = np.array([len(board.controls[n].shape) for n in names], np.int32)
-    _pack_meshes("shape", shapes, out)
+    _pack_controls("control", board.controls, out)
     _pack_meshes("drawing", board.drawing, out)
+    _pack_controls("conv", board.convergence, out)
+    _pack_meshes("conv_drawing", board.convergence_drawing, out)
     np.savez_compressed(path, **out)
 
 
 def load_board(path: str | Path) -> Board:
     data = np.load(path, allow_pickle=False)
-    shapes = _unpack_meshes("shape", data)
-    controls: dict[str, Control] = {}
-    k = 0
-    for i, name in enumerate(data["control_names"]):
-        n = int(data["control_shape_counts"][i])
-        lim = data["control_limits"][i]
-        controls[str(name)] = Control(str(name), data["control_rest"][i], data["control_frame"][i],
-                                      ((float(lim[0][0]), float(lim[0][1])), (float(lim[1][0]), float(lim[1][1]))),
-                                      shapes[k:k + n], data["control_stored"][i])
-        k += n
-    return Board(controls, _unpack_meshes("drawing", data))
+    conv_drawing = _unpack_meshes("conv_drawing", data) if "conv_drawing_counts" in data else []
+    return Board(_unpack_controls("control", data), _unpack_meshes("drawing", data),
+                 _unpack_controls("conv", data), conv_drawing)

@@ -173,10 +173,9 @@ def s_after_drag():
 
 def s_eye_aim():
     rig, arm, board = rig_parts()
-    aim = bpy.data.objects[arm[rig.PROP_AIM_NAME]]
-    aim[rig.PROP_AIM_SWITCH] = 1.0
-    aim.location.x += 0.15
-    aim.update_tag()
+    rig.set_look_at(arm, 1.0)
+    board.pose.bones["CTRL_C_eyesAim"].location.x += 0.15     # the eye aim frame, a bone of the board
+    board.update_tag()
     return 1.0
 
 
@@ -188,9 +187,8 @@ def s_eye_check():
     check("eye aim to the character's left turns on look-left", left > 0.3 and right < 0.05,
           f"left={left:.2f} right={right:.2f}")
     shot("eye_aim")
-    aim = bpy.data.objects[arm[rig.PROP_AIM_NAME]]
-    aim[rig.PROP_AIM_SWITCH] = 0.0
-    aim.location.x -= 0.15
+    rig.set_look_at(arm, 0.0)
+    board.pose.bones["CTRL_C_eyesAim"].location.x -= 0.15
     return 0.5
 
 
