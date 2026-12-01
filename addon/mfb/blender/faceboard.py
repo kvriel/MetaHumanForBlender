@@ -14,7 +14,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 from .ctx import set_mode
 
@@ -22,6 +22,15 @@ PROP_BOARD = "mfb_faceboard"
 PROP_GUI_MAP = "mfb_gui_map"     # list of [bone index, axis] per GUI control
 PROP_UNIT = "mfb_board_unit"     # a typical knob's Blender distance per control unit (see PROP_GUI_UNITS)
 PROP_GUI_UNITS = "mfb_gui_units" # Blender distance per control unit, per GUI control
+PROP_SWITCHES = "mfb_switches"   # the board's switch knobs (not GUI controls): their bone names
+PROP_SWITCH_UNIT = "mfb_switch_unit"   # a switch knob's Blender distance from off (0) to on (1)
+# Epic's switches: knobs of the board that aren't RigLogic controls. The rig drives the board's and
+# the eye aim's Follow Head from the first two (rig._follow_head), and Eyes Look at Aim from the
+# third (rig._eye_aim_gui)
+SWITCHES = ("CTRL_faceGUIfollowHead", "CTRL_eyesAimFollowHead", "CTRL_lookAtSwitch")
+# a hidden bone every knob and the drawing hang from: the board follows the head through it, so its
+# own switch knob can drive that without a loop (the board object's transform comes before its pose)
+ROOT = "MFB_board_root"
 SCALE = 0.01                     # Blender metres per board centimetre: the board at its own size
 DATA = Path(__file__).resolve().parents[1] / "data" / "faceboard.npz"
 
@@ -122,6 +131,9 @@ def build_faceboard(name: str, gui_names: list[str], gui_min: np.ndarray, gui_ma
     for i, g in enumerate(gui_names):
         obj, axis = _split(g)
         controls.setdefault(obj, {"axes": {}})["axes"][axis] = (i, float(gui_min[i]), float(gui_max[i]))
+    switches = [n for n in SWITCHES if n in epic.controls and n not in controls]
+    for n in switches:                  # slide along their Y axis from 0 (off) to 1 (on), as in Epic's file
+        controls[n] = {"axes": {1: (-1, 0.0, 1.0)}}
 
     arm_data = bpy.data.armatures.new(name)
     arm_data.display_type = "WIRE"
@@ -160,6 +172,10 @@ def build_faceboard(name: str, gui_names: list[str], gui_min: np.ndarray, gui_ma
             eb.tail = head + yn * 0.01
             eb.align_roll(xn.cross(yn))               # bone Z = X x Y, so bone X follows the slider's X
             order.append(obj)
+        root = arm_data.edit_bones.new(ROOT)
+        root.head, root.tail = Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 0.02))
+        for obj in order:
+            arm_data.edit_bones[obj].parent = root
     finally:
         set_mode(board, "OBJECT")
         vl.objects.active = prev
@@ -167,7 +183,8 @@ def build_faceboard(name: str, gui_names: list[str], gui_min: np.ndarray, gui_ma
     widget = _circle_widget("WGT_mfb_knob", 0.45)
     gui_map = [[-1, 1] for _ in gui_names]
     gui_units = [0.006] * len(gui_names)
-    for b_index, obj in enumerate(order):
+    index = {pb.name: i for i, pb in enumerate(board.pose.bones)}     # Blender puts the root bone first
+    for obj in order:
         head, xa, ya, c = frames[obj]
         pb = board.pose.bones[obj]
         if c is not None and c.shape:
@@ -188,8 +205,9 @@ def build_faceboard(name: str, gui_names: list[str], gui_min: np.ndarray, gui_ma
         lo = [0.0, 0.0]; hi = [0.0, 0.0]
         units = (xa.length, ya.length)
         for axis, (gi, gmin, gmax) in controls[obj]["axes"].items():
-            gui_map[gi] = [b_index, axis]
-            gui_units[gi] = units[axis]
+            if gi >= 0:
+                gui_map[gi] = [index[obj], axis]
+                gui_units[gi] = units[axis]
             lo[axis], hi[axis] = gmin * units[axis], gmax * units[axis]
         lim.use_min_x = lim.use_max_x = lim.use_min_y = lim.use_max_y = lim.use_min_z = lim.use_max_z = True
         lim.min_x, lim.max_x = lo[0], hi[0]
@@ -239,12 +257,25 @@ def build_faceboard(name: str, gui_names: list[str], gui_min: np.ndarray, gui_ma
     me.update()
     drawing = bpy.data.objects.new(f"{name}_drawing", me)
     drawing.parent = board
+    drawing.parent_type = "BONE"
+    drawing.parent_bone = ROOT
+    rb = arm_data.bones[ROOT]                  # a bone child sits at the bone's tail: undo that at rest
+    drawing.matrix_parent_inverse = (rb.matrix_local @ Matrix.Translation((0.0, rb.length, 0.0))).inverted()
     drawing.hide_select = True
     drawing.show_wire = True               # crisp black outlines: Epic's lines are thin strips
     collection.objects.link(drawing)
 
+    rpb = board.pose.bones[ROOT]
+    rb.hide = True
+    if hasattr(rpb, "hide"):                   # Blender 5 hides pose bones on their own
+        rpb.hide = True
+    rpb.lock_location = rpb.lock_rotation = rpb.lock_scale = (True, True, True)
+    rpb.lock_rotation_w = True
     board[PROP_GUI_MAP] = [v for pair in gui_map for v in pair]
     board[PROP_GUI_UNITS] = gui_units
+    board[PROP_SWITCHES] = switches
+    if switches:
+        board[PROP_SWITCH_UNIT] = frames[switches[0]][2].length
     # the most common knob unit (the jaw's, the mouth corners', the brows'), for scripts moving a knob by one
     values, counts = np.unique(np.round(gui_units, 6), return_counts=True)
     board[PROP_UNIT] = float(values[np.argmax(counts)])

@@ -174,7 +174,7 @@ def s_after_drag():
 def s_eye_aim():
     rig, arm, board = rig_parts()
     aim = bpy.data.objects[arm[rig.PROP_AIM_NAME]]
-    aim[rig.PROP_AIM_SWITCH] = 1.0
+    rig.set_look_at(arm, 1.0)
     aim.location.x += 0.15
     aim.update_tag()
     return 1.0
@@ -189,7 +189,7 @@ def s_eye_check():
           f"left={left:.2f} right={right:.2f}")
     shot("eye_aim")
     aim = bpy.data.objects[arm[rig.PROP_AIM_NAME]]
-    aim[rig.PROP_AIM_SWITCH] = 0.0
+    rig.set_look_at(arm, 0.0)
     aim.location.x -= 0.15
     return 0.5
 
