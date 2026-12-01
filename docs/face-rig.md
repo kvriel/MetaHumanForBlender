@@ -69,19 +69,11 @@ Rendered view).
 
 ## The other controls
 
-- **Eyes Look at Aim:** points the eyes at the aim control (0 = off, 1 = fully on). This is the
-  lower switch in the **SWITCHES** frame on the main board: slide the knob to the right end to
-  switch it on, to the left end to switch it off. It starts off.
+- **Eyes Look at Aim:** points the eyes at the aim control (0 = off, 1 = fully on).
 - **Board Follows Head / Aim Follows Head:** keeps the board and the aim with the head as it turns.
-  These are the two switches at the bottom right of the board, **face GUI follow head** and
-  **eyes aim follow head**: slide a knob to the right end to switch it on, to the left end to
-  switch it off. Both start on.
-- The sliders in the panel move the same switch knobs, and **Key Face** keys the switches with the
-  other knobs.
-- **Reset Face:** returns every board knob to neutral, except the switches. It doesn't change the
-  raw attributes.
 - **Key Face:** sets a keyframe on every face control at the current frame: the board knobs and
   the eye aim, or the raw attributes in Raw Attributes mode.
+- **Reset Face:** returns every board knob to neutral. It doesn't change the raw attributes.
 
 ## If something doesn't work
 
