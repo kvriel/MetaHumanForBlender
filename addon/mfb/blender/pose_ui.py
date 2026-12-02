@@ -25,7 +25,8 @@ from . import rig
 
 KIND_PROP = {"body": rig.PROP_BODY_DNA, "head": "mfb_head_dna"}
 ORIGINAL_PROP = "mfb_{kind}_dna_original"
-_dna_cache: dict[tuple[str, str], object] = {}
+# (armature, kind) -> (path read, working DNA). Keyed by rig.owner_key, never by name.
+_dna_cache: dict[tuple[int | str, str], tuple[str, object]] = {}
 _clipboard: dict = {}
 
 
@@ -42,11 +43,21 @@ def _arm(context):
 
 
 def working_dna(arm, kind):
-    key = (arm.name, kind)
-    if key not in _dna_cache:
-        _dna_cache[key] = read_dna(arm[KIND_PROP[kind]])
-        E.ensure_rbf_layers(_dna_cache[key])
-    return _dna_cache[key]
+    """The DNA the Pose and Expression Editors edit, kept in memory between edits. It is read again when the
+    armature is another one (even under the same name) or points at another DNA file."""
+    key = (rig.owner_key(arm), kind)
+    path = arm[KIND_PROP[kind]]
+    cached = _dna_cache.get(key)
+    if cached is None or cached[0] != path:
+        dna = read_dna(path)
+        E.ensure_rbf_layers(dna)
+        cached = _dna_cache[key] = (path, dna)
+    return cached[1]
+
+
+def forget_dna(arm, kind) -> None:
+    """Drop the working DNA, so the next use reads the armature's DNA file again."""
+    _dna_cache.pop((rig.owner_key(arm), kind), None)
 
 
 def log(context, level: str, text: str) -> None:
@@ -71,7 +82,8 @@ def commit(context, message: str) -> None:
         path = folder / f"{Path(arm[original_key]).stem}_edit.dna"
     write_dna(dna, path)
     arm[prop] = str(path)
-    rig._runtimes.pop(f"{arm.name}|{st.kind}", None)
+    _dna_cache[(rig.owner_key(arm), st.kind)] = (arm[prop], dna)    # what is in memory is what was just written
+    rig.forget(arm, st.kind)
     refresh_lists(context)
     log(context, "INFO", message)
 
@@ -289,7 +301,7 @@ class MFB_OT_pose_unpack(_PoseOp):
         if not arm.get(KIND_PROP[st.kind]):
             self.report({"ERROR"}, f"{arm.name} has no {st.kind} DNA; assemble it with the Character Assembler first")
             return {"CANCELLED"}
-        _dna_cache.pop((arm.name, st.kind), None)
+        forget_dna(arm, st.kind)
         dna = working_dna(arm, st.kind)
         refresh_lists(context)
         log(context, "INFO", f"Unpacked {len(dna.rbf.solvers)} RBF solvers, {len(dna.rbf.poses)} poses, "
@@ -996,13 +1008,23 @@ CLASSES = (MFB_PoseSolverItem, MFB_PoseItem, MFB_NameItem, MFB_LogItem, MFB_Pose
            MFB_UL_pose_log, MFB_PT_pose, MFB_PT_pose_twist, MFB_PT_pose_tools)
 
 
+@bpy.app.handlers.persistent
+def _on_load(*_args) -> None:
+    """Another file is open: none of its armatures is one the working DNAs were read for."""
+    _dna_cache.clear()
+
+
 def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.mfb_pose = PointerProperty(type=MFB_PoseState)
+    if _on_load not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_on_load)
 
 
 def unregister():
+    if _on_load in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_on_load)
     del bpy.types.Scene.mfb_pose
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
