@@ -42,6 +42,43 @@ The Expression Editor has four tabs; the others have their own pages:
 When you're done, click **Face Board** in the [Face Rig](face-rig.md) panel: these buttons switch
 the face to Raw Attributes, so the board doesn't drive the face until you do.
 
+## See the face as the game shows it
+
+You sculpt on LOD 0, but a game can show the face at a lower level of detail. There RigLogic runs
+fewer corrective shapes, joints and wrinkle maps, and a level of detail can have no corrective
+shapes at all: a sculpt then doesn't show in the game, while the joints still move the face.
+
+- **Game LOD**, under the tabs: set it to the level of detail your game shows the face at. The
+  lines below it count what that level keeps of LOD 0's shapes, joints and wrinkle maps. A line in
+  red means it keeps none.
+- **The selected expression:** the box under the list says what it still moves at the game LOD.
+  For a corrective expression, the count is for its own correction only: **Preview Selected** also
+  turns on the expressions it corrects. In the list, a closed eye marks an expression that moves
+  the face at LOD 0 but not at all at the game LOD.
+- **Sculpt box:** a warning tells you when the game LOD doesn't use the selected expression's
+  shape, so a sculpt of it won't show in the game.
+- **Preview**, next to Game LOD: shows the face at that level of detail, with its own meshes and
+  RigLogic running at that level. Click it again to go back.
+  - The meshes are the character's own meshes of that level if it was assembled with them, even
+    from a hidden collection. Otherwise they are built for the preview and left out of
+    [Export to Unreal](export-to-unreal.md).
+  - The preview shows them through a collection of its own, hidden from the scene's other view
+    layers, and removes that collection when it ends. Anything you put in that collection then
+    moves to the scene's collection; a copy of a preview mesh becomes an ordinary mesh. A view
+    layer you add while the preview is on shows both levels of detail until it ends.
+  - The meshes the preview brings in can't be selected and don't render. The character's sculpt
+    mesh is hidden until the preview ends. The meshes it hides keep their shapes as they were.
+  - Joints the game doesn't move at that level of detail are at rest, as in the game. When the
+    preview ends, bones it moved or put at rest get their pose back, unless a rig of the character
+    drives them then, or you posed them during the preview.
+  - **Sculpt Expression**, **Apply Sculpt** and the other tools that work on the head's meshes end
+    the preview first, because you sculpt on LOD 0. In the [Pose Editor](pose-editor.md), so do
+    **Edit Selected** for a head pose, any other change to the head's DNA, and **Export DNA** with
+    **Include Geometry**.
+
+The LOD setting of the [Face Rig](face-rig.md) panel stays as it was. While the preview is on, that
+panel says which level of detail the face shows.
+
 ## Working with the expression graph
 
 Expressions build on each other: a combination shape such as a smile with the jaw open depends on
@@ -86,5 +123,16 @@ To use the new DNA in Unreal, see [Export to Unreal](export-to-unreal.md).
 - **The sculpt didn't take.** Go back to Object Mode before you click **Apply Sculpt**.
 - **The face stays in an expression, and the board doesn't move it.** Click **Neutral**, then
   **Face Board** in the Face Rig panel.
+- **The Game LOD box says *Refresh the expressions to see what it keeps*.** Click the refresh
+  button next to the rig picker.
+- **The face still shows a lower level of detail after reopening the file.** The game LOD preview
+  is saved with the .blend file. Click **Preview** next to Game LOD to end it.
+- **The status says *the face rig isn't running*.** The preview shows the meshes of that level of
+  detail, but nothing moves them: the face has no face board, and nothing has switched it to its
+  raw attributes yet. Click **Preview Selected** or **Neutral** in the Expression Editor, which drive
+  the face from its raw attributes: the preview stays on and the face moves at that level of detail.
+  Or assemble the character with its face board.
+- **"Finish editing the pose in the Pose Editor first".** The Pose Editor holds the head while you
+  edit a pose. Click **Finish Editing** there, then **Preview**.
 - **"Set File to a .dna path"** (or *.fbx path*). Fill in **File** under *Bookmarks, Animation
   and Files* with the right extension.

@@ -36,6 +36,9 @@ Everything is in the 3D Viewport sidebar (**N**), tab **MetaHuman**, and in the
   combination shapes as they were (locked expressions are never changed).
 - **Skin Weights**: weight-paint, then **Apply Skin Weights**.
 - **Joints Matching**: fit joints to the current neutral; copy joint motion between expressions.
+- **Game LOD**: see what each expression still moves (shapes, joints, wrinkle maps) at the level
+  of detail the game shows, and **Preview** the face at that level. Sculpting, and changing the
+  head's DNA or exporting geometry in the Pose Editor, end the preview.
 - Branch selection, isolate, colours, previews of downstream shapes, bookmarks (with eye and
   full-face presets), range-of-motion animation, settings files, **Save MetaHuman DNA**,
   **Export FBX** (Y-up or Z-up).

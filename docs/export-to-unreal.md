@@ -51,7 +51,9 @@ Unreal's RigLogic turns those curves into the same face as in Blender.
 ## Level of detail
 
 Unreal runs RigLogic at the mesh's display LOD. The template head has blend shapes only at LOD 0
-and wrinkle maps only at LODs 0 and 1, so a head far from the camera loses them.
+and wrinkle maps only at LODs 0 and 1, so a head far from the camera loses them. To see in Blender
+what a level of detail keeps, use **Game LOD** in the Expression Editor
+([See the face as the game shows it](expression-poses.md#see-the-face-as-the-game-shows-it)).
 
 ## If something doesn't work
 
