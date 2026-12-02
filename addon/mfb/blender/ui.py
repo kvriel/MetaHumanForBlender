@@ -237,7 +237,7 @@ class MFB_OT_assemble(bpy.types.Operator):
         t = time.perf_counter()
         try:
             result = asm.assemble(opts)
-        except (OSError, DNAError, ValueError) as exc:
+        except (OSError, DNAError, ValueError, rig.RigUpdateError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
         self.report({"INFO"}, f"Assembled {result['collection'].name}: {len(result['meshes'])} meshes "

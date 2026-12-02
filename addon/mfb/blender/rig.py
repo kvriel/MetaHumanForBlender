@@ -288,10 +288,27 @@ def update_face(arm: bpy.types.Object, force: bool = False) -> bool:
     return True
 
 
+class RigUpdateError(Exception):
+    """A character's body or face rig failed to run (update_rig). `errors` lists (rig, exception): rig is "body" or
+    "face"."""
+
+    def __init__(self, errors: list[tuple[str, Exception]]):
+        super().__init__("; ".join(f"{kind} rig: {exc}" for kind, exc in errors))
+        self.errors = errors
+
+
 def update_rig(arm: bpy.types.Object, force: bool = False) -> bool:
-    body = update_body(arm, force)
-    face = update_face(arm, force)
-    return body or face
+    """Run the character's body and face rigs, each on its own: one that fails (its DNA file missing, say) doesn't
+    keep the other from running. Once both have run, a RigUpdateError names each rig that failed."""
+    wrote, failed = False, []
+    for kind, update in (("body", update_body), ("face", update_face)):
+        try:
+            wrote = update(arm, force) or wrote
+        except Exception as exc:
+            failed.append((kind, exc))
+    if failed:
+        raise RigUpdateError(failed) from failed[0][1]
+    return wrote
 
 
 def apply_gui(arm, gui: np.ndarray) -> None:
