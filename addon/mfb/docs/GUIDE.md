@@ -50,6 +50,8 @@ Everything is in the 3D Viewport sidebar (**N**), tab **MetaHuman**, and in the
   (all, selected solver only, with geometry).
 
 Edits are kept in a working copy (`<name>_edit.dna` next to the .blend) that the live rig reads.
+Each character in each .blend file has its own; when that name is taken, it gets a number
+(`<name>_edit_2.dna`).
 
 ## Groom Exporter
 Lists hair Curves objects. Set group IDs, names and guides, then **Export** Alembic with

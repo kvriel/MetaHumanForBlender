@@ -6,6 +6,7 @@ show at once and survive saving the .blend. Export writes a final DNA.
 from __future__ import annotations
 
 import math
+import os
 import time
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from . import rig
 
 KIND_PROP = {"body": rig.PROP_BODY_DNA, "head": "mfb_head_dna"}
 ORIGINAL_PROP = "mfb_{kind}_dna_original"
+WORKING_PROP = "mfb_{kind}_dna_working"     # armature: the working copy it made, with its .blend file and name
 # (armature, kind) -> (path read, working DNA). Keyed by rig.owner_key, never by name.
 _dna_cache: dict[tuple[int | str, str], tuple[str, object]] = {}
 _clipboard: dict = {}
@@ -67,6 +69,39 @@ def log(context, level: str, text: str) -> None:
     st.log_index = len(st.log) - 1
 
 
+def _working_owner(arm) -> dict:
+    """Who a working copy is for: this armature, in this .blend file."""
+    blend = os.path.normcase(os.path.abspath(bpy.data.filepath)) if bpy.data.filepath else ""
+    return {"blend": blend, "armature": arm.name}
+
+
+def _own_working_copy(arm, kind) -> Path | None:
+    """The working copy this armature made in this .blend file, if the armature still uses it. A copy made
+    in another .blend file (the same one saved under another name) or for another armature (a duplicate)
+    may be in use there, so it is never written again from here."""
+    made = arm.get(WORKING_PROP.format(kind=kind))
+    if not hasattr(made, "to_dict"):
+        return None
+    made = made.to_dict()
+    owner = {k: made.get(k) for k in ("blend", "armature")}
+    if made.get("path") != arm[KIND_PROP[kind]] or owner != _working_owner(arm):
+        return None
+    return Path(made["path"])
+
+
+def _new_working_copy(arm, kind) -> Path:
+    """A path next to the .blend file that no file has yet: <original>_edit.dna, else <original>_edit_2.dna, ...
+    Every MetaHuman head from MetaHuman Creator is head.dna, so the first name is often taken by another
+    character or another .blend file."""
+    folder = Path(bpy.path.abspath("//")) if bpy.data.filepath else Path(bpy.app.tempdir)
+    stem = Path(arm[ORIGINAL_PROP.format(kind=kind)]).stem
+    path, n = folder / f"{stem}_edit.dna", 1
+    while path.exists():
+        n += 1
+        path = folder / f"{stem}_edit_{n}.dna"
+    return path
+
+
 def commit(context, message: str) -> None:
     """Write the working copy, refresh the live rig and the lists."""
     st = _state(context)
@@ -76,12 +111,10 @@ def commit(context, message: str) -> None:
     original_key = ORIGINAL_PROP.format(kind=st.kind)
     if original_key not in arm:
         arm[original_key] = arm[prop]
-    path = Path(arm[prop])
-    if not path.stem.endswith("_edit"):
-        folder = Path(bpy.path.abspath("//")) if bpy.data.filepath else Path(bpy.app.tempdir)
-        path = folder / f"{Path(arm[original_key]).stem}_edit.dna"
+    path = _own_working_copy(arm, st.kind) or _new_working_copy(arm, st.kind)
     write_dna(dna, path)
     arm[prop] = str(path)
+    arm[WORKING_PROP.format(kind=st.kind)] = {"path": str(path), **_working_owner(arm)}
     _dna_cache[(rig.owner_key(arm), st.kind)] = (arm[prop], dna)    # what is in memory is what was just written
     rig.forget(arm, st.kind)
     refresh_lists(context)

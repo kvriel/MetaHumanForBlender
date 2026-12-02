@@ -37,7 +37,10 @@ MetaHuman licence.
 
 **Save your .blend file before you edit a character.** The Expression Editor and the Pose Editor
 write your changes to a working copy of the DNA next to the .blend file (`<name>_edit.dna`); with
-an unsaved file it goes to Blender's temporary folder, where it can get lost.
+an unsaved file it goes to Blender's temporary folder, where it can get lost. Each character in
+each .blend file has its own working copy. When the name is already taken, for example by another
+character that also came from a `head.dna`, or by the same .blend file saved under another name,
+the copy gets a number (`<name>_edit_2.dna`).
 
 ## Install
 
