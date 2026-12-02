@@ -68,6 +68,9 @@ The Expression Editor gives you full creative control over the face:
 - **[Skin Weights](docs/skin-weights.md):** paint exactly how each part of the face moves.
 - **[Joints Matching](docs/joints-matching.md):** fit the face joints to a reshaped face in one
   click, and copy joint motion from one expression to another.
+- **[Game LOD](docs/expression-poses.md#see-the-face-as-the-game-shows-it):** see which shapes,
+  joints and wrinkle maps of each expression still work at the level of detail your game shows,
+  and preview the face at that level while you sculpt.
 
 Bookmark your favourite poses, play a range-of-motion animation to see every expression in turn,
 and save the result as a new DNA file.

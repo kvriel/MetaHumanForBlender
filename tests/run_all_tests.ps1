@@ -34,5 +34,7 @@ Run-Suite "Character library (Blender)" { & $blender -b --factory-startup --pyth
 Run-Suite "Body rig (Blender)" { & $blender -b --factory-startup --python tests\blender_body_rig_test.py -- $arch "$out\body_rig" }
 Run-Suite "Pose Editor (Blender)" { & $blender -b --factory-startup --python tests\blender_pose_test.py -- $arch "$out\pose" }
 Run-Suite "Expression Ed. (Blender)" { & $blender -b --factory-startup --python tests\blender_expression_test.py -- $tmpl "$out\expr" }
+Run-Suite "LOD reach" { & $py tests\lod_reach_test.py $tmpl }
+Run-Suite "Game LOD preview (Blender)" { & $blender -b --factory-startup --python tests\blender_game_lod_test.py -- $tmpl "$out\game_lod" }
 Run-Suite "Groom Exporter (Blender)" { & $blender -b --factory-startup --python tests\blender_groom_test.py -- "$out\groom" }
 Run-Suite "Unreal export (Blender)" { & $blender -b --factory-startup --python tests\blender_export_test.py -- $arch "$out\ue_export" $tmpl }

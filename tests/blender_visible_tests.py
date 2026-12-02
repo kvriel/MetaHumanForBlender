@@ -33,6 +33,8 @@ SUITES = [
     ("Body rig (RBF, twist)", "blender_body_rig_test.py", ["--", ARCH, str(OUT / "body_rig")]),
     ("Pose Editor", "blender_pose_test.py", ["--", ARCH, str(OUT / "pose")]),
     ("Expression Editor", "blender_expression_test.py", ["--", TMPL, str(OUT / "expr")]),
+    ("LOD reach", "lod_reach_test.py", [TMPL]),
+    ("Game LOD preview", "blender_game_lod_test.py", ["--", TMPL, str(OUT / "game_lod")]),
     ("Groom Exporter", "blender_groom_test.py", ["--", str(OUT / "groom")]),
     ("Export to Unreal", "blender_export_test.py", ["--", ARCH, str(OUT / "ue_export")]),
 ]
