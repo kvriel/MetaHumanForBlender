@@ -18,7 +18,6 @@ from mathutils import Quaternion
 from ..core import dna_edit as E
 from ..core import rbf as R
 from ..core.skeleton import euler_to_matrix
-from ..core.space import Space
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
 from . import rig
@@ -746,7 +745,7 @@ def _selected_solver_on_original(arm, st, dna):
 
 def export_geometry(context, arm, dna, selected_only=False) -> int:
     """Write each mesh's rest shape (from Blender, in DNA space) into the DNA's geometry."""
-    space = Space.for_dna(dna)
+    space = rig.character_space(arm, dna)
     count = 0
     full = read_dna(dna.path) if any(m is None for m in dna.meshes) else None
     for obj in arm.children:
