@@ -66,8 +66,8 @@ the smile and on the open jaw.
 
 ## Saving your work
 
-- Your changes go into the working copy of the DNA next to your .blend file (`<name>_edit.dna`),
-  which the live rig reads.
+- Your changes go into the working copy of the DNA next to your .blend file (`<name>_edit.dna`,
+  numbered if that name is taken), which the live rig reads.
 - **Save MetaHuman DNA** writes them to a DNA file of your own: set **File** to a path ending in
   `.dna` first.
 - **Export FBX** writes the head as Y-up or Z-up, to a **File** path ending in `.fbx`.

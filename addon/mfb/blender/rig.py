@@ -38,6 +38,17 @@ def head_dna_path(arm) -> str:
     return arm.get("mfb_head_dna") or arm["mfb_dna_path"]
 
 
+def dna_path(arm, kind: str) -> str:
+    return head_dna_path(arm) if kind == "head" else arm[PROP_BODY_DNA]
+
+
+def owner_key(obj) -> int | str:
+    """Which object a cache entry belongs to. Not the name: an armature in another file, or one assembled again
+    after the first was deleted, can have the same name and other DNA. Blender's session id is never given to
+    another object in the session; the name is the fallback where Blender has no session id."""
+    return getattr(obj, "session_uid", 0) or obj.name
+
+
 def raw_attr_name(raw_name: str) -> str:
     """'CTRL_expressions.browDownL' -> 'browDownL' (the name Unreal reads as a curve).
 
@@ -58,7 +69,8 @@ class _Runtime:
 
     def __init__(self, arm: bpy.types.Object, kind: str = "head"):
         self.kind = kind
-        dna = read_dna(head_dna_path(arm) if kind == "head" else arm[PROP_BODY_DNA], geometry=False)
+        self.path = dna_path(arm, kind)
+        dna = read_dna(self.path, geometry=False)
         self.dna = dna
         self.lod = int(arm.get(PROP_LOD, 0))
         self.rig = RigLogic(dna, self.lod)
@@ -104,14 +116,15 @@ class _Runtime:
         return cached
 
 
-_runtimes: dict[str, _Runtime] = {}
+_runtimes: dict[tuple[int | str, str], _Runtime] = {}
 _busy = False
 
 
 def runtime(arm, kind: str = "head") -> _Runtime:
-    key = f"{arm.name}|{kind}"
+    key = (owner_key(arm), kind)
     rt = _runtimes.get(key)
-    if rt is None or rt.bone_count != len(arm.pose.bones) or rt.lod != int(arm.get(PROP_LOD, 0)):
+    if (rt is None or rt.path != dna_path(arm, kind) or rt.bone_count != len(arm.pose.bones)
+            or rt.lod != int(arm.get(PROP_LOD, 0))):
         rt = _runtimes[key] = _Runtime(arm, kind)
     muted = set(arm.get(PROP_MUTED, []))
     rt.rig.muted_solvers = {i for i, n in enumerate(rt.solver_names) if n in muted}
@@ -127,6 +140,11 @@ def read_quats(arm, rt: _Runtime) -> np.ndarray:
             q = pbs[b].matrix_basis.to_quaternion()
             out[i] = (q.x, q.y, q.z, q.w)
     return out
+
+
+def forget(arm, kind: str) -> None:
+    """Drop the cached rig, so the next update reads the armature's DNA file again."""
+    _runtimes.pop((owner_key(arm), kind), None)
 
 
 def clear_cache() -> None:
@@ -560,7 +578,7 @@ def setup_rig(arm: bpy.types.Object, collection: bpy.types.Collection, lod: int 
             _follow_head(aim, arm, follow_bone, follow_switch(arm, "aim"))
 
     arm[PROP_RIG] = True
-    _runtimes.pop(arm.name, None)
+    forget(arm, "head")
     update_rig(arm, force=True)
     key_face_root(arm, frame=0)
     return board
