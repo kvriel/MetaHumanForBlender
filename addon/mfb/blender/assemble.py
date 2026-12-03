@@ -176,6 +176,9 @@ def assemble(opts: AssembleOptions) -> dict:
                 armatures[role] = a
         if "head" in armatures and "body" in armatures:
             follow_bones(armatures["head"], armatures["body"])
+    for a in armatures.values():
+        a[rig.PROP_METRES] = opts.metres            # the live rig and the editors convert in these units
+        a[rig.PROP_UNITS] = rig.UNITS_VERSION       # at the scale Space gives them today
     result["armatures"] = armatures
 
     # meshes, one collection per LOD
