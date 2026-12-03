@@ -102,9 +102,14 @@ def ensure_channel(dna: DNA, control: int, name: str) -> int:
     d, b = dna.definition, dna.behavior
     d.blend_shape_channel_names.append(name)
     ch = len(d.blend_shape_channel_names) - 1
-    b.blend_shape_inputs = np.append(b.blend_shape_inputs, control).astype(np.uint16)
-    b.blend_shape_outputs = np.append(b.blend_shape_outputs, ch).astype(np.uint16)
-    b.blend_shape_lods = (b.blend_shape_lods.astype(np.int64) + 1).astype(np.uint16) if len(b.blend_shape_lods) \
+    # RigLogic reads the first blend_shape_lods[lod] rows at a LOD, none at a LOD without a count: a row every LOD
+    # reads goes before the first row one of them leaves out
+    lods = b.blend_shape_lods.astype(np.int64)
+    lods = np.concatenate([lods, np.zeros(max(0, dna.descriptor.lod_count - len(lods)), np.int64)])
+    at = int(lods.min()) if len(lods) else len(b.blend_shape_inputs)
+    b.blend_shape_inputs = np.insert(b.blend_shape_inputs, at, control).astype(np.uint16)
+    b.blend_shape_outputs = np.insert(b.blend_shape_outputs, at, ch).astype(np.uint16)
+    b.blend_shape_lods = (lods + 1).astype(np.uint16) if len(lods) \
         else np.full(dna.descriptor.lod_count, len(b.blend_shape_inputs), np.uint16)
     lm = d.lod_blend_shapes
     if lm.indices:
