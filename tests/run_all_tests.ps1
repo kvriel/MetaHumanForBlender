@@ -35,5 +35,6 @@ Run-Suite "Body rig (Blender)" { & $blender -b --factory-startup --python tests\
 Run-Suite "Pose Editor (Blender)" { & $blender -b --factory-startup --python tests\blender_pose_test.py -- $arch "$out\pose" }
 Run-Suite "Expression Ed. (Blender)" { & $blender -b --factory-startup --python tests\blender_expression_test.py -- $tmpl "$out\expr" }
 Run-Suite "Centimetres (Blender)" { & $blender -b --factory-startup --python tests\blender_units_test.py -- $tmpl "$out\units" }
+Run-Suite "Metre DNA (Blender)" { & $blender -b --factory-startup --python tests\blender_metre_dna_test.py -- $tmpl "$out\metre_dna" "$arch\SKM_Body.dna" }
 Run-Suite "Groom Exporter (Blender)" { & $blender -b --factory-startup --python tests\blender_groom_test.py -- "$out\groom" }
 Run-Suite "Unreal export (Blender)" { & $blender -b --factory-startup --python tests\blender_export_test.py -- $arch "$out\ue_export" $tmpl }

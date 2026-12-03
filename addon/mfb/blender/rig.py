@@ -27,6 +27,8 @@ PROP_BODY_DNA = "mfb_body_dna"      # armature: body DNA whose RigLogic (correct
 PROP_BODY_RIG = "mfb_body_rig"      # armature: True to run the body RigLogic
 PROP_MUTED = "mfb_muted_solvers"    # armature: list of muted RBF solver names
 PROP_METRES = "mfb_metres"          # armature: True if assembled at 1 unit = 1 m, False at 1 unit = 1 cm
+PROP_UNITS = "mfb_units_version"    # armature: 2 once a metre DNA in centimetres is built at 100 units per metre
+UNITS_VERSION = 2
 PROP_AIM_SWITCH = "look_at"         # aim control: 0 = board drives eyes, 1 = aim target drives eyes
 PROP_FOLLOW = "follow_head"         # board / aim control: 0 = stay in world, 1 = follow head
 FACE_ROOT = "FACIAL_C_FacialRoot"
@@ -44,11 +46,25 @@ def assembled_in_metres(arm, dna=None) -> bool:
     1 unit = 1 cm. Assembly records it (PROP_METRES). A rig assembled before that is told by its skeleton against
     its DNA: the distance from each joint's bone to its parent's, over the length of the joint's DNA translation
     in metres, is about 1 in metres and 100 in centimetres (the median over the joints, so bones added or moved by
-    hand don't count). Without the DNA, or with no joint to measure, metres (as before the units were recorded)."""
+    hand don't count). Without the DNA, or with no joint to measure, metres (as before the units were recorded).
+
+    Before PROP_UNITS, a DNA in metres was built at 1 unit per DNA metre in either unit, as in metres: such a rig
+    keeps converting at that scale (its skeleton can't tell: on a combined rig the body owns the shared joints)."""
     if PROP_METRES in arm:
-        return bool(arm[PROP_METRES])
-    if dna is None or arm.type != "ARMATURE":
+        if arm[PROP_METRES] or arm.get(PROP_UNITS, 1) >= UNITS_VERSION or dna is None:
+            return bool(arm[PROP_METRES])
+        return dna.descriptor.translation_unit == "m"
+    if dna is not None and PROP_UNITS not in arm and dna.descriptor.translation_unit == "m":
         return True
+    ratio = _skeleton_ratio(arm, dna) if dna is not None else None
+    return ratio is None or ratio < 10.0
+
+
+def _skeleton_ratio(arm, dna) -> float | None:
+    """The median, over the DNA's joints, of each joint's bone-to-parent distance over the length of its DNA
+    translation in metres: Blender units per metre the skeleton was built at. None with no joint to measure."""
+    if arm.type != "ARMATURE":
+        return None
     d = dna.definition
     bones = arm.data.bones
     metric = Space.for_dna(dna, True).s
@@ -59,7 +75,7 @@ def assembled_in_metres(arm, dna=None) -> bool:
         b, pb = bones.get(name), bones.get(d.joint_names[p]) if p != j else None
         if b is not None and pb is not None and length > 1e-6:
             ratios.append((b.head_local - pb.head_local).length / length)
-    return not ratios or float(np.median(ratios)) < 10.0
+    return float(np.median(ratios)) if ratios else None
 
 
 def _identity(arm) -> int:
@@ -97,6 +113,7 @@ class _Runtime:
         self.lod = int(arm.get(PROP_LOD, 0))
         self.rig = RigLogic(dna, self.lod)
         self.owner = _identity(arm)
+        self.recorded = (arm.get(PROP_METRES), arm.get(PROP_UNITS))
         self.metres = assembled_in_metres(arm, dna)
         self.space = Space.for_dna(dna, self.metres)
         d = dna.definition
@@ -150,7 +167,7 @@ def runtime(arm, kind: str = "head") -> _Runtime:
     # the cache is by name: another armature that takes the name (a character assembled again, or renamed) may
     # have other units, and this one's recorded units may have changed
     stale = rt is not None and (rt.owner != _identity(arm)
-                                or PROP_METRES in arm and bool(arm[PROP_METRES]) != rt.metres)
+                                or (arm.get(PROP_METRES), arm.get(PROP_UNITS)) != rt.recorded)
     if rt is None or stale or rt.bone_count != len(arm.pose.bones) or rt.lod != int(arm.get(PROP_LOD, 0)):
         rt = _runtimes[key] = _Runtime(arm, kind)
     muted = set(arm.get(PROP_MUTED, []))

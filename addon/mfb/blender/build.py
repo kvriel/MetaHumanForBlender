@@ -49,6 +49,11 @@ def joint_rest_matrices(dna: DNA, space: Space) -> np.ndarray:
     return space.world_matrices(world_matrices(local, d.joint_parents))
 
 
+def _units_per_cm(dna: DNA, space: Space) -> float:
+    """Blender units per centimetre: bone lengths are clamped in centimetres."""
+    return space.s / (100.0 if dna.descriptor.translation_unit == "m" else 1.0)
+
+
 def _bone_lengths(world: np.ndarray, parents: np.ndarray, scale: float) -> np.ndarray:
     heads = world[:, :3, 3]
     lengths = np.full(len(world), 1.0 * scale)
@@ -67,7 +72,7 @@ def build_armature(dna: DNA, space: Space, name: str, collection: bpy.types.Coll
     d = dna.definition
     world = joint_rest_matrices(dna, space)
     # Bone lengths are clamped in centimetres, expressed in Blender units.
-    cm = space.s * (100.0 if dna.descriptor.translation_unit == "m" else 1.0)
+    cm = _units_per_cm(dna, space)
     lengths = _bone_lengths(world, d.joint_parents, cm)
 
     arm_data = bpy.data.armatures.new(name)
@@ -113,7 +118,7 @@ def build_combined_armature(parts: list[tuple[DNA, Space]], name: str,
     for dna, space in parts:
         d = dna.definition
         world = joint_rest_matrices(dna, space)
-        cm = space.s * (100.0 if dna.descriptor.translation_unit == "m" else 1.0)
+        cm = _units_per_cm(dna, space)
         lengths = _bone_lengths(world, d.joint_parents, cm)
         for j, jname in enumerate(d.joint_names):
             if jname in joints:
