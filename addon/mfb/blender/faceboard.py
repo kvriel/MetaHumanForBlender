@@ -113,10 +113,12 @@ def _material(name: str, colour) -> bpy.types.Material:
 
 
 def build_faceboard(name: str, gui_names: list[str], gui_min: np.ndarray, gui_max: np.ndarray,
-                    collection: bpy.types.Collection, origin: Vector) -> bpy.types.Object:
+                    collection: bpy.types.Collection, origin: Vector, size: float = 1.0) -> bpy.types.Object:
     """The face board: its drawing, and a bone per knob at the knob's place on the board.
 
-    The board stands in the XZ plane facing -Y like the character, top left corner at `origin`.
+    The board stands in the XZ plane facing -Y like the character, top left corner at `origin`. It is built in
+    metres (SCALE) and its object scaled by `size`, the scene units per metre (100 for a character assembled in
+    centimetres): knob positions, limits and units stay the same in the board's own space.
     """
     from ..core.maya_board import load_board
     epic = load_board(DATA)
@@ -146,6 +148,7 @@ def build_faceboard(name: str, gui_names: list[str], gui_min: np.ndarray, gui_ma
     arm_data.show_bone_colors = True
     board = bpy.data.objects.new(name, arm_data)
     board.location = origin
+    board.scale = (size, size, size)
     collection.objects.link(board)
     board.show_in_front = True
 
@@ -362,7 +365,7 @@ def build_eye_aim(board: bpy.types.Object, centre: Vector, left: Vector, right: 
     epic = load_board(DATA)
     to_board = board.matrix_world.inverted()
     c = to_board @ centre
-    d = max((left - right).length, 0.01)                 # the distance between the eyes sets the size
+    d = max((to_board @ left - to_board @ right).length, 0.01)     # the distance between the eyes sets the size
     offsets = {"L": (to_board @ left).x - c.x, "R": (to_board @ right).x - c.x}
     # Epic's convergence switch, scaled to the frame and hung under it
     conv = epic.convergence.get(CONVERGENCE)
