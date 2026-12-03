@@ -16,7 +16,6 @@ from mathutils import kdtree
 
 from ..core import dna_edit as E
 from ..core import expression as X
-from ..core.space import Space
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
 from . import pose_ui, rig
@@ -100,8 +99,8 @@ def _basis_coords(obj) -> np.ndarray:
     return co.reshape(-1, 3)
 
 
-def _space(dna):
-    return Space.for_dna(dna)
+def _space(arm, dna):
+    return rig.character_space(arm, dna)
 
 
 def _to_dna(space, d_blender):
@@ -319,7 +318,7 @@ class MFB_OT_expr_apply_sculpt(_ExprOp):
         graph = X.expression_graph(dna)
         head = _head_mesh(arm)
         mi = int(head["mfb_mesh_index"])
-        space = _space(dna)
+        space = _space(arm, dna)
         _set_raw(arm, _expression_values(arm, graph, control))
         posed = _evaluated_coords(context, head)
         sc = np.zeros(len(sculpt.data.vertices) * 3, np.float32)
@@ -436,7 +435,7 @@ class MFB_OT_expr_apply_neutral(_ExprOp):
         dna = _dna(arm)
         head = _head_mesh(arm)
         mi = int(head["mfb_mesh_index"])
-        space = _space(dna)
+        space = _space(arm, dna)
         new = _to_dna(space, _basis_coords(head))
         old = dna.meshes[mi].positions.astype(np.float64)
         disp = new - old
@@ -472,7 +471,7 @@ def _transfer_to_lods(context, arm, dna, mi, lod0_rest, disp) -> int:
                 idx[r, c], dist[r, c] = i, d
         return idx, dist
 
-    space = _space(dna)
+    space = _space(arm, dna)
     count = 0
     for k, name in enumerate(dna.definition.mesh_names):
         if k == mi or not name.startswith(part + "_lod") or dna.meshes[k] is None:
@@ -522,7 +521,7 @@ class MFB_OT_expr_match_joints(_ExprOp):
         dna = _dna(arm)
         head = _head_mesh(arm)
         mi = int(head["mfb_mesh_index"])
-        space = _space(dna)
+        space = _space(arm, dna)
         original = read_dna(arm.get("mfb_head_dna_original", arm["mfb_head_dna"]), meshes={mi})
         disp = dna.meshes[mi].positions.astype(np.float64) - original.meshes[mi].positions
         moves = X.match_joints(dna, mi, disp)

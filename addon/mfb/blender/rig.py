@@ -26,6 +26,7 @@ PROP_MAPS = "mfb_wrinkle_maps"      # armature: dict of wrinkle map values (for 
 PROP_BODY_DNA = "mfb_body_dna"      # armature: body DNA whose RigLogic (correctives, twist) runs live
 PROP_BODY_RIG = "mfb_body_rig"      # armature: True to run the body RigLogic
 PROP_MUTED = "mfb_muted_solvers"    # armature: list of muted RBF solver names
+PROP_METRES = "mfb_metres"          # armature: True if assembled at 1 unit = 1 m, False at 1 unit = 1 cm
 PROP_AIM_SWITCH = "look_at"         # aim control: 0 = board drives eyes, 1 = aim target drives eyes
 PROP_FOLLOW = "follow_head"         # board / aim control: 0 = stay in world, 1 = follow head
 FACE_ROOT = "FACIAL_C_FacialRoot"
@@ -36,6 +37,39 @@ EYE_YAW, EYE_PITCH = 40.0, 30.0     # degrees for a full (1.0) eye control
 
 def head_dna_path(arm) -> str:
     return arm.get("mfb_head_dna") or arm["mfb_dna_path"]
+
+
+def assembled_in_metres(arm, dna=None) -> bool:
+    """Whether a character was assembled at 1 unit = 1 m (Units: Metres in the Character Assembler) or at
+    1 unit = 1 cm. Assembly records it (PROP_METRES). A rig assembled before that is told by its skeleton against
+    its DNA: the distance from each joint's bone to its parent's, over the length of the joint's DNA translation
+    in metres, is about 1 in metres and 100 in centimetres (the median over the joints, so bones added or moved by
+    hand don't count). Without the DNA, or with no joint to measure, metres (as before the units were recorded)."""
+    if PROP_METRES in arm:
+        return bool(arm[PROP_METRES])
+    if dna is None or arm.type != "ARMATURE":
+        return True
+    d = dna.definition
+    bones = arm.data.bones
+    metric = Space.for_dna(dna, True).s
+    ratios = []
+    for j, name in enumerate(d.joint_names):
+        p = int(d.joint_parents[j])
+        length = float(np.linalg.norm(d.neutral_translations[j])) * metric
+        b, pb = bones.get(name), bones.get(d.joint_names[p]) if p != j else None
+        if b is not None and pb is not None and length > 1e-6:
+            ratios.append((b.head_local - pb.head_local).length / length)
+    return not ratios or float(np.median(ratios)) < 10.0
+
+
+def _identity(arm) -> int:
+    """The armature object itself (kept across undo), whatever its name."""
+    return getattr(arm, "session_uid", None) or arm.as_pointer()
+
+
+def character_space(arm, dna) -> Space:
+    """DNA space to this character's Blender space, in the units it was assembled in."""
+    return Space.for_dna(dna, assembled_in_metres(arm, dna))
 
 
 def raw_attr_name(raw_name: str) -> str:
@@ -62,7 +96,9 @@ class _Runtime:
         self.dna = dna
         self.lod = int(arm.get(PROP_LOD, 0))
         self.rig = RigLogic(dna, self.lod)
-        self.space = Space.for_dna(dna)
+        self.owner = _identity(arm)
+        self.metres = assembled_in_metres(arm, dna)
+        self.space = Space.for_dna(dna, self.metres)
         d = dna.definition
         names = d.joint_names
         bone_index = {pb.name: i for i, pb in enumerate(arm.pose.bones)}
@@ -111,7 +147,11 @@ _busy = False
 def runtime(arm, kind: str = "head") -> _Runtime:
     key = f"{arm.name}|{kind}"
     rt = _runtimes.get(key)
-    if rt is None or rt.bone_count != len(arm.pose.bones) or rt.lod != int(arm.get(PROP_LOD, 0)):
+    # the cache is by name: another armature that takes the name (a character assembled again, or renamed) may
+    # have other units, and this one's recorded units may have changed
+    stale = rt is not None and (rt.owner != _identity(arm)
+                                or PROP_METRES in arm and bool(arm[PROP_METRES]) != rt.metres)
+    if rt is None or stale or rt.bone_count != len(arm.pose.bones) or rt.lod != int(arm.get(PROP_LOD, 0)):
         rt = _runtimes[key] = _Runtime(arm, kind)
     muted = set(arm.get(PROP_MUTED, []))
     rt.rig.muted_solvers = {i for i, n in enumerate(rt.solver_names) if n in muted}
