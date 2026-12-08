@@ -165,6 +165,7 @@ class _Runtime:
         dna = read_dna(self.path, geometry=False)
         self.dna = dna
         self.lod = rig_lod(arm, kind)
+        self.previewed = kind == "head" and preview_state(arm) is not None     # built for a game LOD preview
         self.rig = RigLogic(dna, self.lod)
         self.owner = _identity(arm)
         self.recorded = (arm.get(PROP_METRES), arm.get(PROP_UNITS))
@@ -329,10 +330,28 @@ def runtime(arm, kind: str = "head") -> _Runtime:
                                 or (arm.get(PROP_METRES), arm.get(PROP_UNITS)) != rt.recorded)
     if (rt is None or stale or rt.path != dna_path(arm, kind) or rt.bone_count != len(arm.pose.bones)
             or rt.lod != rig_lod(arm, kind)):
+        old = rt if rt is not None and not stale and rt.path == dna_path(arm, kind) \
+            and rt.bone_count == len(arm.pose.bones) else None
         rt = _runtimes[key] = _Runtime(arm, kind)
+        if old is not None and old.lod != rt.lod:
+            _release_bones(arm, old, rt)
     muted = set(arm.get(PROP_MUTED, []))
     rt.rig.muted_solvers = {i for i, n in enumerate(rt.solver_names) if n in muted}
     return rt
+
+
+def _release_bones(arm, old: _Runtime, new: _Runtime) -> None:
+    """The rig's LOD changed (Face Rig LOD): bones RigLogic drove at the old LOD and doesn't at the new one go to
+    rest, as in the game, instead of keeping the old LOD's last pose. Only RigLogic wrote them, so nothing posed by
+    hand is lost. Bones the armature's other rig drives (body or face, on a combined skeleton) stay as they are.
+    The game LOD preview handles its own LOD switch (and gives the bones back when it ends), so this leaves it be."""
+    if old.previewed or new.previewed:
+        return
+    pbs = arm.pose.bones
+    for i in sorted(driven_bones(old) - driven_bones(new) - _other_bones(arm, new.kind)):
+        pbs[i].location = (0.0, 0.0, 0.0)
+        pbs[i].rotation_euler = (0.0, 0.0, 0.0)
+        pbs[i].scale = (1.0, 1.0, 1.0)
 
 
 def read_quats(arm, rt: _Runtime) -> np.ndarray:

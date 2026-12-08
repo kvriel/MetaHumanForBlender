@@ -132,7 +132,7 @@ def _show(obj, coll, arm) -> bool:
     return True
 
 
-def _sculpts(arm, objects) -> list[bpy.types.Object]:
+def sculpts(arm, objects) -> list[bpy.types.Object]:
     """Sculpt meshes made for this armature. One made before sculpts recorded their armature counts only when this
     is the file's only head rig, since it can't tell whose it is."""
     alone = all(o == arm for o in bpy.data.objects if o.type == "ARMATURE" and o.get("mfb_head_dna"))
@@ -251,7 +251,7 @@ def start(arm, dna, lod: int) -> tuple[int, bool]:
         if int(o[PROP_MESH_INDEX]) not in wanted:
             _hide(o, arm, scene, layer, layer_id)
             hidden.append(o)
-    for o in _sculpts(arm, scene.objects):          # a sculpt in progress sits where the face is
+    for o in sculpts(arm, scene.objects):          # a sculpt in progress sits where the face is
         if o.visible_get():
             _hide(o, arm, scene, layer, layer_id)
             hidden.append(o)

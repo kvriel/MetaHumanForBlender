@@ -26,6 +26,8 @@ from mfb.dna.writer import dna_bytes  # noqa: E402
 
 head_a, head_b, out = sys.argv[sys.argv.index("--") + 1:][:3]
 out = Path(out); out.mkdir(parents=True, exist_ok=True)
+for old in out.glob("*_edit*.dna"):                     # a working copy left by an earlier run takes the name
+    old.unlink()
 ARM = "X_head_rig"
 results = []
 
