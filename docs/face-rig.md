@@ -89,6 +89,8 @@ Rendered view).
 - **Key Face:** sets a keyframe on every face control at the current frame: the board knobs and
   the eye aim, or the raw attributes in Raw Attributes mode. In Raw Attributes mode it first ends
   a game LOD preview of the Expression Editor, so the wrinkle values it keys are your character's.
+- **LOD:** the level of detail the face rig runs at, next to the rig's name. A lower LOD drives
+  fewer face joints: when you switch to it, the joints it doesn't drive go to rest, as in the game.
 
 ## If something doesn't work
 

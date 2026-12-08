@@ -31,6 +31,7 @@ SUITES = [
     ("Expression maths", "expression_core_test.py", [TMPL]),
     ("Face rig features", "blender_face_features_test.py", ["--", TMPL]),
     ("Body rig (RBF, twist)", "blender_body_rig_test.py", ["--", ARCH, str(OUT / "body_rig")]),
+    ("Face Rig LOD", "blender_rig_lod_test.py", ["--", ARCH]),
     ("Pose Editor", "blender_pose_test.py", ["--", ARCH, str(OUT / "pose")]),
     ("Expression Editor", "blender_expression_test.py", ["--", TMPL, str(OUT / "expr")]),
     ("Sculpt owner", "blender_sculpt_owner_test.py", ["--", TMPL, str(OUT / "sculpt_owner")]),
