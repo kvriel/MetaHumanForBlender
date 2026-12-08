@@ -168,31 +168,92 @@ def corrective_delta(posed_delta: np.ndarray, skin_linear: np.ndarray) -> np.nda
     return np.einsum("pij,pj->pi", inv, posed_delta)
 
 
+def keep_shares(graph, control: int, strength: float = 1.0, locked: set[int] | None = None) -> dict[int, float]:
+    """{corrective: the multiple of an edit of `control` that Keep Combinations adds to it}, for every corrective
+    firing in a pose the edited expression fires in (its inputs contain the edited expression's controls). In a
+    corrective's pose, the correctives whose inputs are a subset of its own fire too, so each takes the edit minus
+    what those smaller ones already took back: a three-way corrective is not compensated once per two-way corrective
+    inside it. A locked corrective takes nothing back (0), and the larger ones take back its part."""
+    edited = pose_set(graph, control)
+    down = sorted((c for c, e in graph.items() if e.is_psd and c != control and edited < pose_set(graph, c)),
+                  key=lambda c: (len(pose_set(graph, c)), c))
+    taken: dict[int, float] = {}
+    for c in down:
+        inside = pose_set(graph, c)
+        share = -strength - sum(t for d, t in taken.items() if pose_set(graph, d) < inside)
+        taken[c] = 0.0 if locked and c in locked else share
+    return taken
+
+
+def keep_left(graph, shares: dict[int, float], pose) -> float:
+    """The multiple of the edit left in `pose` (a set of controls, each at 1, the edited expression's among them)
+    after Keep Combinations: the edit itself, plus the share of every corrective firing there."""
+    pose = frozenset(pose)
+    return 1.0 + sum(t for d, t in shares.items() if pose_set(graph, d) <= pose)
+
+
+def keep_overlaps(graph, control: int, raw_count: int, strength: float = 1.0,
+                  locked: set[int] | None = None) -> list[tuple[frozenset[int], float]]:
+    """[(pose, multiple of the edit left there, every control of the pose at 1)] for the poses Keep Combinations
+    can't keep, worst first. Two kinds:
+    - two correctives it changes fire together and no corrective has their combined inputs, so nothing balances
+      what both take back: with only the two-way correctives, an edit of mouthCornerPullL is taken back twice (-1)
+      in mouthCornerPullL+mouthCornerPullR+jawOpen;
+    - a locked corrective's own pose, when the smaller correctives it would have balanced take the edit back more
+      than once.
+    A pose is listed when the edit is reversed there (less than 0 left) or more of it is left than in a corrective's
+    own pose (1 - strength); a locked corrective's own pose only when reversed (a lock leaves the edit showing).
+    Only combinations of two correctives are checked, and only correctives raw controls can pose (raw_inputs): with
+    more of them at once, a pose can be further off."""
+    shares = keep_shares(graph, control, strength, locked)
+    bit = {c: 1 << i for i, c in enumerate(sorted({c for d in shares for c in pose_set(graph, d)}))}
+
+    def mask(pose) -> int:
+        return sum(bit[c] for c in pose)
+    poseable = {c: mask(pose_set(graph, c)) for c in shares if raw_inputs(graph, c, raw_count) is not None}
+    taken = [(mask(pose_set(graph, d)), t) for d, t in shares.items() if t]      # poses as bit masks, for speed
+    held = {m for c, m in poseable.items() if not (locked and c in locked)}   # the poses Keep keeps
+    stuck = {m for c, m in poseable.items() if locked and c in locked}        # locked correctives' own poses
+    moving = [m for c, m in poseable.items() if abs(shares[c]) >= 1e-9]
+    promise = 1.0 - strength
+
+    def left(pose: int) -> float:
+        return 1.0 + sum(t for m, t in taken if m & ~pose == 0)
+    out: dict[int, float] = {}
+    for pose in stuck - held:
+        if (x := left(pose)) < -1e-6:
+            out[pose] = x
+    for i, a in enumerate(moving):
+        for b in moving[i + 1:]:
+            pose = a | b
+            if pose in held or pose in out:
+                continue
+            x = left(pose)
+            if (x < -1e-6 if pose in stuck else x < -1e-6 or x > promise + 1e-6):
+                out[pose] = x
+    controls = {m: c for c, m in bit.items()}
+    found = [(frozenset(controls[1 << k] for k in range(pose.bit_length()) if pose >> k & 1), x)
+             for pose, x in out.items()]
+    return sorted(found, key=lambda kv: (-abs(kv[1]), sorted(kv[0])))
+
+
+def pose_name(graph, pose) -> str:
+    """A pose's controls by name, joined with '+'."""
+    return "+".join(sorted(graph[c].name if c in graph else str(c) for c in pose))
+
+
 def propagate(dna: DNA, graph, control: int, mesh_index: int, rest_delta: np.ndarray, *, mode: str = "KEEP",
               strength: float = 1.0, locked: set[int] | None = None) -> list[int]:
     """Push an expression edit into its downstream correctives.
 
-    KEEP: change each corrective firing in a pose the edited expression fires in (its inputs contain the edited
-    expression's controls, `pose_set`) so those poses look as before. In a corrective's pose, the affected
-    correctives whose inputs are a subset of its own fire too, so each takes the edit minus what those smaller ones
-    already took back: a three-way corrective is not compensated once per two-way corrective inside it. A locked
-    corrective takes nothing back, and the larger ones take back its part; one whose share is nothing is left alone.
-    CARRY: leave correctives alone, so the edit shows in every combination.
+    KEEP: change each corrective firing in a pose the edited expression fires in by its share (keep_shares), so each
+    corrective's own pose looks as before. A pose where two of them fire with no corrective of their own can't be
+    kept that way (keep_overlaps). CARRY: leave correctives alone, so the edit shows in every combination.
     """
     if mode != "KEEP" or strength == 0:
         return []
-    edited = pose_set(graph, control)
-    down = sorted((c for c, e in graph.items() if e.is_psd and c != control and edited < pose_set(graph, c)),
-                  key=lambda c: (len(pose_set(graph, c)), c))
-    taken: dict[int, float] = {}                      # corrective: the multiple of the edit it took back
     changed = []
-    for c in down:
-        inside = pose_set(graph, c)
-        share = -strength - sum(t for d, t in taken.items() if pose_set(graph, d) < inside)
-        if locked and c in locked:
-            taken[c] = 0.0
-            continue
-        taken[c] = share
+    for c, share in keep_shares(graph, control, strength, locked).items():
         if abs(share) < 1e-9:
             continue
         ch = ensure_channel(dna, c, graph[c].name)

@@ -29,6 +29,7 @@ Run-Suite "DNA round trip" { & $py tests\dna_roundtrip.py "$arch\SKM_Face.dna" "
 Run-Suite "DNA editing" { & $py tests\dna_edit_test.py "$arch\SKM_Body.dna" }
 Run-Suite "Wrinkle masks" { if ($ueMasks) { & $py tests\check_wrinkle_masks.py $tmpl $masks $ueMasks } else { & $py tests\check_wrinkle_masks.py $tmpl $masks } }
 Run-Suite "Expression maths" { & $py tests\expression_core_test.py $tmpl }
+Run-Suite "Keep Combinations" { & $py tests\keep_combinations_test.py $tmpl }
 Run-Suite "Face features (Blender)" { & $blender -b --factory-startup --python tests\blender_face_features_test.py -- $tmpl }
 Run-Suite "Character library (Blender)" { & $blender -b --factory-startup --python tests\blender_library_test.py -- $arch "$out\library_test" }
 Run-Suite "Body rig (Blender)" { & $blender -b --factory-startup --python tests\blender_body_rig_test.py -- $arch "$out\body_rig" }

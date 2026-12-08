@@ -34,7 +34,9 @@ Add-ons → MetaHuman for Blender** shows the version and environment checks, an
   from a mesh with the head's LOD 0 topology (a wrapped scan, say).
 - **Expression Poses**: pick an expression, **Sculpt Expression**, sculpt the copy, **Apply
   Sculpt**. The sculpt becomes the expression's corrective shape. Propagation can keep the
-  combination shapes as they were (locked expressions are never changed). **Apply From Mesh**
+  combination shapes as they were (locked expressions are never changed). It keeps each
+  combination's own pose, but not a pose where two of them fire with no shape for both: the
+  panel counts those (*Can't keep N combined poses*), and its button lists them. **Apply From Mesh**
   takes the shape from any mesh with the head's LOD 0 topology; **Apply Collection** applies a
   collection of them, each named after its expression (`<expression>` or `SCULPT_<expression>`, or
   an `mfb_expression` property with the full name), expressions before the combination shapes that

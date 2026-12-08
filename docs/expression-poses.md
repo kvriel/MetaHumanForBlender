@@ -42,6 +42,29 @@ The Expression Editor has four tabs; the others have their own pages:
    **Propagation Strength** sets how much of the change Keep Combinations takes out. Expressions
    you lock with **Toggle Lock** are never changed.
 
+   **What Keep Combinations keeps:** the pose of each combination shape, with exactly its own
+   expressions at full weight. It can't keep a pose where two of these combination shapes fire
+   together and no combination shape exists for all of their expressions: both take the change
+   out, so it is taken out twice. With `mouthCornerPullL` edited by +1 cm, `jawOpen` and
+   `mouthCornerPullR` at full weight with it (a yawn) leave −1 cm: the DNA has
+   `mouthCornerPullL+jawOpen` and `mouthCornerPullL+mouthCornerPullR`, but no shape for all
+   three. A locked combination shape doesn't balance the smaller ones inside it either, so its
+   own pose can take the change out twice too.
+
+   Before you apply, the panel says under **Propagation Strength** how many such poses there
+   are (*mouthCornerPullL: can't keep N poses*), for the selected expression and for the one
+   **Apply Sculpt** would change, if that's another, and once the head's DNA is loaded (click the
+   refresh button if it isn't). With a collection picked for **Apply Collection**, the
+   *Poses Keep Can't Keep in …* button lists them for each expression it would apply, in the order
+   it applies them. The button next to a count lists them in the Text Editor, worst first, each
+   with how much of the change it shows with all its expressions at full weight (−1.00 × is the
+   change reversed). At other weights the result can differ in size
+   and even in direction: in the yawn above, `jawOpen` and `mouthCornerPullR` at 0.25 leave
+   +0.5 cm. Only combinations of two shapes are checked, so the count is a minimum. To check a
+   pose, set its expressions with the [Face Board](face-rig.md) or raw attributes. A
+   **Propagation Strength** of 0.5 halves the change in each combination's own pose, and leaves
+   nothing in most poses where two of them meet.
+
 When you're done, click **Face Board** in the [Face Rig](face-rig.md) panel: these buttons switch
 the face to Raw Attributes, so the board doesn't drive the face until you do.
 

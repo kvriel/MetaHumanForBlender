@@ -69,8 +69,10 @@ def replace_dna(arm, kind, dna) -> None:
 
 
 def has_working_dna(arm, kind) -> bool:
-    """Whether the working DNA is already in memory (reading it takes a moment, too long for drawing a panel)."""
-    return (rig.owner_key(arm), kind) in _dna_cache
+    """Whether the working DNA is already in memory, read from the file the armature points at now, so that
+    working_dna won't read a file (reading takes a moment, too long for drawing a panel, and the file may be gone)."""
+    cached = _dna_cache.get((rig.owner_key(arm), kind))
+    return cached is not None and cached[0] == arm.get(KIND_PROP[kind])
 
 
 def _end_game_preview(context, arm, why: str) -> None:

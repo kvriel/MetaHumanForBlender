@@ -80,6 +80,85 @@ try:
     changed = [c for c in before if not np.allclose(before[c], after[c])]
     check("propagation changed unlocked correctives, not the locked one",
           lock not in changed and len(changed) == len(before) - (lock in before), f"{len(changed)} changed")
+    over = XU._keep_overlaps(arm, jaw, st)
+    check("the status says how many combined poses Keep Combinations can't keep",
+          (f"can't keep {len(over)} combined poses" in st.status) == bool(over), f"{len(over)}; {st.status}")
+    pick("jawOpen")
+    bpy.ops.mfb.expr_keep_overlaps()
+    text = bpy.data.texts.get("Keep Combinations jawOpen")
+    lines = [ln.body for ln in text.lines if " x  " in ln.body] if text else []
+    check("List Poses Keep Combinations Can't Keep writes each pose, worst first, with its multiple",
+          len(lines) == len(over) and (not over or X.pose_name(graph, over[0][0]) in lines[0]),
+          f"{len(lines)} lines; {lines[:1]}")
+    mine = bpy.data.texts.new("Keep Combinations browDownL")
+    mine.write("notes of my own")
+    pick("browDownL")
+    bpy.ops.mfb.expr_keep_overlaps()
+    bpy.ops.mfb.expr_keep_overlaps()
+    check("the list never writes over a text of the user's, and refreshes its own",
+          mine.as_string() == "notes of my own" and bpy.data.texts.get("Keep Combinations browDownL.001") is not None
+          and bpy.data.texts.get("Keep Combinations browDownL.002") is None)
+    coll = bpy.data.collections.new("Scans")
+    bpy.context.scene.collection.children.link(coll)
+    for n in ("mouthCornerPullL", "SCULPT_jawOpen"):
+        coll.objects.link(bpy.data.objects.new(n, bpy.data.meshes.new(n)))
+    st.source_collection = coll
+    bpy.ops.mfb.expr_keep_overlaps(collection=True)
+    report = bpy.data.texts.get("Keep Combinations Scans")
+    body = report.as_string() if report else ""
+    want = {n: len(XU._keep_overlaps(arm, c, st, locked=set(done)))
+            for n, c, done in (("jawOpen", jaw, set()), ("mouthCornerPullL",
+                               next(c for c, e in graph.items() if e.name == "mouthCornerPullL"), {jaw}))}
+    check("the list for the picked collection gives each expression's poses, in the order it applies them",
+          report is not None and body.index("An edit of jawOpen") < body.index("An edit of mouthCornerPullL")
+          and all(f"An edit of {n}: {k} poses" in body for n, k in want.items()), str(want))
+    for o in list(coll.objects):
+        if o.name.startswith("SCULPT_"):
+            bpy.data.objects.remove(o)
+    bpy.ops.mfb.expr_keep_overlaps(collection=True)
+    body = report.as_string()
+    check("with one expression left, the collection list still names it", "An edit of mouthCornerPullL: " in body
+          and "An edit of jawOpen" not in body)
+    coll.objects.link(bpy.data.objects.new("SCULPT_mouthCornerPullL", bpy.data.meshes.new("x")))
+    try:
+        bpy.ops.mfb.expr_keep_overlaps(collection=True)
+        refused = None
+    except RuntimeError as exc:
+        refused = str(exc)
+    check("a collection Apply Collection would refuse (two meshes for one expression) gets no list",
+          refused is not None and "Several meshes" in refused and report.as_string() == body, refused or "listed")
+    for o in list(coll.objects):
+        bpy.data.objects.remove(o)
+    coll.objects.link(bpy.data.objects.new("not_an_expression", bpy.data.meshes.new("y")))
+    try:
+        bpy.ops.mfb.expr_keep_overlaps(collection=True)
+        refused = None
+    except RuntimeError as exc:
+        refused = str(exc)
+    check("a collection with nothing to apply gets no list, and says why", refused is not None
+          and "can be applied" in refused and "not_an_expression" in refused, refused or "listed")
+    st.source_collection = None
+    pick("jawOpen")
+    bpy.ops.mfb.expr_sculpt()
+    pick("browDownL")
+    targets = XU._overlap_targets(ctx, arm, XU._panel_graph(arm))
+    check("the panel warns for the selected expression and for the one Apply Sculpt would change",
+          targets == [XU._current(ctx).control, jaw], str(targets))
+    for o in [o for o in bpy.context.scene.objects if "mfb_sculpt_for" in o]:
+        bpy.data.objects.remove(o)
+    XU._head_mesh(arm).hide_set(False)
+    st.propagation = "CARRY"
+    check("Carry Into Combinations has no poses it can't keep", XU._keep_overlaps(arm, jaw, st) == [])
+    real_path = arm["mfb_head_dna"]
+    arm["mfb_head_dna"] = str(out / "moved_away.dna")
+    check("the panel reads no DNA file to warn: nothing while the armature points at another file",
+          XU._panel_graph(arm) is None and not pose_ui.has_working_dna(arm, "head"))
+    arm["mfb_head_dna"] = real_path
+    pose_ui.forget_dna(arm, "head")
+    check("nor before the working DNA is in memory",
+          XU._panel_graph(arm) is None and not pose_ui.has_working_dna(arm, "head"))
+    dna()
+    st.propagation = "KEEP"
 
     # --- branch, previews
     pick("jawOpen")
