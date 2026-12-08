@@ -24,7 +24,8 @@ class Space:
         self.C = np.array([_BLENDER_DIRECTION[a] for a in axes], dtype=np.float64).T
         if abs(np.linalg.det(self.C) - 1) > 1e-6:
             raise ValueError(f"DNA axes {axes} do not form a right-handed system")
-        self.s = UNIT_TO_METRES.get(translation_unit, 0.01) if metres else 1.0
+        # Blender units per DNA unit: the DNA's unit in metres, or in centimetres (Units: Centimetres)
+        self.s = UNIT_TO_METRES.get(translation_unit, 0.01) * (1.0 if metres else 100.0)
 
     @classmethod
     def for_dna(cls, dna, metres: bool = True) -> "Space":
