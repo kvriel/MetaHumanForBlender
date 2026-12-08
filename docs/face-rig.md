@@ -54,6 +54,30 @@ such as `Melanie_rig_faceboard`. Each yellow knob is one of its bones, so you mo
 The wrinkle maps switch on by themselves as the expression changes (in Material Preview or
 Rendered view).
 
+## Bake the animation for playback and rendering
+
+The face rig runs while you work: it reads the board (and the body pose) and moves the face. **Bake
+Rig Animation** keys what it gives on every frame, so the animation plays and renders from those
+keys. Bake before you review the playback or render, and bake again after you change the animation
+or the rig (the Expression Editor or the Pose Editor).
+
+1. **Set the scene's frame range** (Start and End in the Timeline) to the frames you want baked.
+2. **Click Bake Rig Animation** on the character's row in the Face Rig panel. A progress bar runs
+   along the bottom of the window. Press <kbd>Esc</kbd> to stop: nothing changes and the frame
+   goes back to where it was.
+3. When it ends, the row says *Baked frames …*. Scrub or play the timeline, or render.
+
+What it keys, in actions of their own named `MFB_bake_<rig>…`, each played by an NLA track named
+**MFB Bake**:
+
+- the location, rotation and scale of every bone the face and body rigs drive;
+- the shape-key values of the head meshes;
+- the wrinkle-map values the skin material reads.
+
+Your own keys (the face board, the body, the raw attributes) stay as they are, and you keep
+animating with them. Baking again replaces only the **MFB Bake** actions. **Un-bake** removes them.
+Each character bakes on its own, from the scene it is in: the button is greyed out in other scenes.
+
 ## The board's layout
 
 ![The head smiling, posed from the face board: the main board laid out like a face, with panels for lips, tongue and cheeks, and the TWEAKERS head](images/face_board.jpg)
@@ -109,6 +133,27 @@ Rendered view).
 - **The knob won't move one way.** It is at the edge of its frame, or that knob only moves up and
   down.
 - **You see two rigs in the panel.** With **Combine Skeletons** off, the body rig is listed too;
-  use the buttons on the head rig's row.
+  use the buttons on the head rig's row, and bake both rows.
+- **The render doesn't show your latest change.** The bake still holds the old animation: click
+  **Bake Rig Animation** again.
+- **"Nothing baked: …'s own action … keys N channels the rig writes".** Your own action keys bones
+  the rig drives (a motion capture that keys every bone, for example). An action plays over NLA
+  tracks, so the bake couldn't show the rig there, and nothing is baked. Delete those channels from
+  your action (in the Graph Editor or the Dope Sheet), then bake again.
+- **"Nothing baked: … has its NLA turned off"** or **"… plays only its soloed NLA track".** The bake
+  plays from an NLA track. In the NLA editor, turn the datablock's NLA back on, or un-solo the
+  track, then bake again.
+- **"Nothing baked: … has a driver on …".** A driver of yours sets a channel the rig writes, and a
+  driver wins over keys. Remove or mute the driver (right-click the value), then bake again.
+- **"Nothing baked: The shape keys of … are shared with …".** Two characters use the same head
+  mesh, so they share one set of shape keys, which can't play two faces. Select the head and use
+  **Object > Relations > Make Single User > Object & Data**, then bake again.
+- **"… no strip is the one the bake made".** You renamed the bake's track or strip, or deleted it
+  and play its action from a strip of your own. Un-bake and Bake leave strips they can't tell are
+  theirs. Give the bake's track and strip back their names (**MFB Bake**), or delete the strips you
+  don't want, then try again.
+- **"Finish editing the pose in the Pose Editor first"** or **"End the Game LOD preview first".**
+  The bake keys the rig as it runs for your character: click **Finish Editing** in the Pose Editor,
+  or **Preview** again in the Expression Editor to end the game LOD preview.
 
 To bring the animation into Unreal, see [Export to Unreal](export-to-unreal.md).

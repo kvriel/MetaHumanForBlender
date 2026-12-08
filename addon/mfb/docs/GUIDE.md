@@ -27,6 +27,10 @@ Add-ons → MetaHuman for Blender** shows the version and environment checks, an
   thickness, roll, corner sharpness, push/pull, teeth, lip shift, lips towards teeth and the mouth
   corners. Each frame shows how far its knob can move.
 - **Eyes Look at Aim**, **Board/Aim Follows Head**, **Key Face**, **Reset Face**.
+- **Bake Rig Animation**: keys what the face and body rigs give on every frame of the scene's range
+  (driven bones, head shape keys, wrinkle values) in `MFB_bake_*` actions played by **MFB Bake** NLA
+  tracks, so playback and rendering need no rig running. Your own keys stay. Bake again after
+  editing; **Un-bake** removes the bake; <kbd>Esc</kbd> stops a bake and changes nothing.
 
 ## Expression Editor
 - **Neutral Pose**: edit or sculpt the head's Basis, then **Apply Neutral**. Joints follow

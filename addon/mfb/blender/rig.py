@@ -6,6 +6,7 @@ evaluate RigLogic, then write bones, shape keys, face-root attributes and wrinkl
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 
 import bpy
 import numpy as np
@@ -648,6 +649,19 @@ def _on_update(*_args) -> None:
                     print(f"[mfb] RigLogic update failed for {arm.name}: {exc}")
     finally:
         _busy = False
+
+
+@contextmanager
+def handlers_paused():
+    """Keep the update handler from running rigs until the block ends: the frames a bake sets, say, would run every
+    character's rigs at each one."""
+    global _busy
+    was = _busy
+    _busy = True
+    try:
+        yield
+    finally:
+        _busy = was
 
 
 # --------------------------------------------------------------------------- setup

@@ -46,4 +46,6 @@ Run-Suite "LOD reach" { & $py tests\lod_reach_test.py $tmpl }
 Run-Suite "Game LOD preview (Blender)" { & $blender -b --factory-startup --python tests\blender_game_lod_test.py -- $tmpl "$out\game_lod" }
 Run-Suite "Groom Exporter (Blender)" { & $blender -b --factory-startup --python tests\blender_groom_test.py -- "$out\groom" }
 Run-Suite "Preferences (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_prefs_test.py }
+Run-Suite "Bake keys (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_bake_keys_test.py -- "$out\bake_keys" }
+Run-Suite "Bake Rig Animation (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_bake_test.py -- $arch "$out\bake" }
 Run-Suite "Unreal export (Blender)" { & $blender -b --factory-startup --python tests\blender_export_test.py -- $arch "$out\ue_export" $tmpl }

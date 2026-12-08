@@ -14,6 +14,8 @@ Export to Unreal sends the character, its DNA and its face animation back to Unr
   With two armatures (`_body_rig` and `_head_rig`), the export finds the body rig first and writes
   no head DNA and no face animation.
 - Set the scene's **frame range** to the animation you want: it is what the face curves cover.
+- You don't need to [bake](face-rig.md#bake-the-animation-for-playback-and-rendering) first: the
+  export reads the face board or the raw attributes, as Unreal's RigLogic does.
 
 ![The Export to Unreal panel with step 1 marked: the Export to Unreal button](images/howto/steps/export.jpg)
 

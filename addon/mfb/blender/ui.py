@@ -11,7 +11,7 @@ from bpy.props import (BoolProperty, BoolVectorProperty, CollectionProperty, Enu
 
 from ..dna.reader import DNAError, read_dna
 from . import assemble as asm
-from . import faceboard, game_lod, rig
+from . import bake, faceboard, game_lod, rig
 from .menu import _prefs
 
 LOD_COUNT = 8
@@ -437,6 +437,16 @@ class MFB_PT_face(bpy.types.Panel):
                     col.prop(switch, "mfb_switch", text=label, slider=True)
                 elif obj is not None and rig.PROP_FOLLOW in obj:
                     col.prop(obj, f'["{rig.PROP_FOLLOW}"]', text=label, slider=True)
+            row = box.row(align=True)
+            row.enabled = bake.in_scene(arm, context.scene)     # a bake plays this scene's frames
+            op = row.operator("mfb.bake_rig", icon="REC")
+            op.armature = arm.name
+            span = bake.baked(arm)
+            if span is not None:
+                op = row.operator("mfb.unbake_rig", text="Un-bake", icon="X")
+                op.armature = arm.name
+                box.label(text=f"Baked frames {span[0]}-{span[1]}: bake again after", icon="ACTION")
+                box.label(text="editing the animation or the rig")
         row = layout.row(align=True)
         row.operator("mfb.key_face", icon="KEY_HLT")
         row.operator("mfb.reset_face", icon="LOOP_BACK")
