@@ -36,6 +36,7 @@ Run-Suite "Face Rig LOD (Blender)" { & $blender -b --factory-startup --python te
 Run-Suite "Pose Editor (Blender)" { & $blender -b --factory-startup --python tests\blender_pose_test.py -- $arch "$out\pose" }
 Run-Suite "Expression Ed. (Blender)" { & $blender -b --factory-startup --python tests\blender_expression_test.py -- $tmpl "$out\expr" }
 Run-Suite "Sculpt owner (Blender)" { & $blender -b --factory-startup --python tests\blender_sculpt_owner_test.py -- $tmpl "$out\sculpt_owner" }
+Run-Suite "Apply from mesh (Blender)" { & $blender -b --factory-startup --python tests\blender_apply_mesh_test.py -- $tmpl "$out\apply_mesh" }
 Run-Suite "Working DNA (Blender)" { & $blender -b --factory-startup --python tests\blender_working_dna_test.py -- "$arch\SKM_Face.dna" $tmpl "$out\working_dna" }
 Run-Suite "Working copy (Blender)" { & $blender -b --factory-startup --python tests\blender_working_copy_test.py -- "$arch\SKM_Face.dna" $tmpl "$out\working_copy" }
 Run-Suite "Centimetres (Blender)" { & $blender -b --factory-startup --python tests\blender_units_test.py -- $tmpl "$out\units" }

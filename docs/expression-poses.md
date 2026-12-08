@@ -36,7 +36,7 @@ The Expression Editor has four tabs; the others have their own pages:
 5. **Before you apply, choose the Propagation.** It decides what happens to the combination
    shapes that build on this expression:
    - **Keep Combinations** takes the change out of them again, so combined poses look the same as
-     before;
+     before (a three-way combination takes back only what its two-way combinations didn't);
    - **Carry Into Combinations** leaves them alone, so the change shows in every combination.
 
    **Propagation Strength** sets how much of the change Keep Combinations takes out. Expressions
@@ -44,6 +44,50 @@ The Expression Editor has four tabs; the others have their own pages:
 
 When you're done, click **Face Board** in the [Face Rig](face-rig.md) panel: these buttons switch
 the face to Raw Attributes, so the board doesn't drive the face until you do.
+
+## Apply shapes from other meshes
+
+A shape doesn't have to come from **Sculpt Expression**: a scan wrapped to the head's topology,
+a shape from another sculpting tool, or another character's head with the same topology can
+become an expression's shape too. The mesh needs the head's LOD 0 vertex count, in the same
+vertex order. It is read as it shows in the viewport (modifiers and shape keys applied), in
+world space; a mesh in a collection excluded from the view layer is read without its modifiers.
+The meshes are never deleted.
+
+- **One expression:** pick the mesh in the field next to **Apply From Mesh**, select the
+  expression in the list, and click **Apply From Mesh.** It works like **Apply Sculpt**, with the
+  same Propagation.
+- **Many at once:** put the meshes in a collection, each named after its expression
+  (`browDownL`, or `SCULPT_browDownL`; Blender's `.001` endings are fine). Pick the collection next
+  to **Apply Collection** and click it. Each expression is applied before the combination shapes
+  that also fire in its pose (a two-way combination before the three-way one that contains it),
+  whatever order the collection lists them in, so each mesh shows in its own expression. The status
+  line lists what was left out: meshes named after no expression, locked expressions, and
+  combination shapes driven by a pose of the neck joints, which the editor can't set. If any mesh
+  can't be applied (two meshes for one expression, another vertex count, a file that can't be
+  written), nothing is, and the face goes back to the pose it had.
+- **Long names:** Blender 4 cuts object names to 63 characters, and some combination shapes have
+  longer names. A name of exactly 63 characters may have been cut: it matches when only one
+  expression's name starts with it. Otherwise, add a custom property `mfb_expression` to the mesh,
+  set to the expression's full name. Sculpt meshes made by **Sculpt Expression** for this character
+  match their expression whatever their name.
+
+Shapes are measured with the Face Rig at LOD 0: set its **LOD** to 0 in the
+[Face Rig](face-rig.md) panel first, and finish any edit in the Pose Editor.
+
+### Calibrate a face from scans
+
+To fit a character to a real person, apply the changes in this order:
+
+1. the neutral: **Neutral From Mesh** or **Apply Neutral** on the [Neutral Pose](neutral-pose.md)
+   tab, with **Update Lower LODs** and **Match Joints** on. This fits the joints to the new face;
+2. the [skin weights](skin-weights.md), if they need changing;
+3. the expression shapes: **Apply Collection**, or **Apply From Mesh** one at a time.
+
+Don't run [Joints Matching](joints-matching.md) after this: it fits the joints to the neutral
+only, which **Match Joints** already did, and each run moves them by the whole difference again.
+Run it once, instead of **Match Joints**, only if you applied the neutral with **Match Joints**
+off.
 
 ## See the face as the game shows it
 
@@ -130,8 +174,31 @@ To use the new DNA in Unreal, see [Export to Unreal](export-to-unreal.md).
   character they belong to. With more than one character in the file, make a new one with
   **Sculpt Expression**.
 - **"A modifier on … changes its vertex count".** A modifier on the head (Subdivision Surface,
-  Decimate, Weld…) gives it more or fewer vertices than the sculpt object. Turn it off in the
-  viewport, then click **Apply Sculpt** again.
+  Decimate, Weld…) gives it more or fewer vertices than the shape you apply. Turn it off in the
+  viewport, then apply again.
+- **"… has N vertices, the head of … M".** The picked mesh doesn't have the head's LOD 0
+  topology. A scan has to be wrapped to the head first, keeping its vertex order.
+- **"… is …'s own head".** Pick a copy of the head, not the head itself.
+- **"Set the Face Rig LOD … to 0 first"** or **"Finish editing the pose in the Pose Editor
+  first".** Shapes are measured on the face RigLogic poses at LOD 0: set the **LOD** in the Face
+  Rig panel to 0, or finish the edit in the Pose Editor, then apply again.
+- **"… has N vertices and its DNA mesh M".** The head's own topology was changed in Blender.
+  Assemble the character again.
+- **"The expression list isn't …'s: click Refresh".** You picked another **Head Rig** since the
+  list was filled. Click **Refresh**, then select the expression again.
+- **"… has 2 LOD 0 head meshes".** A copy of the head is parented to the armature. Delete it, or
+  unparent it (a copy you unparent can still be picked as the mesh to apply).
+- **"… has no shape key for N of its DNA's blend shapes".** The character was assembled with
+  **Blend Shapes** off, so its posed face leaves those shapes out. Assemble it again with them on.
+- **"… can't be posed from raw controls".** A pose of the neck joints drives this combination
+  shape, and the Expression Editor can't set it.
+- **"Several meshes for one expression".** Two meshes in the collection are named after the same
+  expression (`browDownL` and `SCULPT_browDownL.001`, say). Rename or remove one.
+- **A mesh in the collection was left out.** The status line lists the meshes whose name matches
+  no expression, the locked expressions and the joint-posed combinations it skipped. Names must match
+  the list exactly, or use the `mfb_expression` property (see *Long names* above).
+- **"… may be cut from N expression names".** The mesh's name has 63 characters, and several
+  expression names start with it. Add an `mfb_expression` property with the full name.
 - **The sculpt didn't take.** Go back to Object Mode before you click **Apply Sculpt**.
 - **The face stays in an expression, and the board doesn't move it.** Click **Neutral**, then
   **Face Board** in the Face Rig panel.

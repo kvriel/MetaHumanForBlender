@@ -33,6 +33,13 @@ Save your .blend file first: your changes go into a working copy of the DNA next
 6. **Check the result:** pick an expression in the list and click **Preview Selected** to see it
    on the new face, then **Neutral** to go back to rest.
 
+**From a mesh:** to take the neutral from a scan wrapped to the head's topology, or from another
+head with the same topology, pick it in the field next to **Neutral From Mesh** and click it,
+instead of steps 3 and 5. The mesh becomes the head's Basis (the other shape keys move with it,
+as in Edit Mode), then Apply Neutral runs, with steps 4 and 6 as above. It needs the head's LOD 0
+vertex count, in the same vertex order, and is read as it shows, in world space. To calibrate a
+whole face from scans, see [Calibrate a face from scans](expression-poses.md#calibrate-a-face-from-scans).
+
 When you're done checking, click **Face Board** in the [Face Rig](face-rig.md) panel: the preview
 buttons switch the face to Raw Attributes, so the board doesn't drive the face until you do.
 
@@ -53,5 +60,7 @@ buttons switch the face to Raw Attributes, so the board doesn't drive the face u
 - **"The neutral face has not changed".** You are still in Edit Mode (switch to Object Mode and
   click again), or you changed another shape key than **Basis**, or another mesh than
   `head_lod0_mesh`.
+- **"… has N vertices, the head of … M"** (Neutral From Mesh). The mesh doesn't have the head's
+  LOD 0 topology. A scan has to be wrapped to the head first, keeping its vertex order.
 - **The expression list is empty.** Click the refresh button next to the rig picker.
 - **The face board stopped moving the face.** Click **Face Board** in the Face Rig panel.

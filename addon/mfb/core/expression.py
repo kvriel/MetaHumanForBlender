@@ -57,6 +57,35 @@ def downstream(graph: dict[int, Expression], control: int) -> list[int]:
     return [c for c, e in graph.items() if control in e.inputs]
 
 
+def pose_set(graph: dict[int, Expression], control: int) -> frozenset[int]:
+    """The controls an expression's pose sets: its inputs for a corrective, itself otherwise."""
+    e = graph.get(control)
+    return frozenset(e.inputs) if e is not None and e.is_psd else frozenset((control,))
+
+
+def raw_inputs(graph: dict[int, Expression], control: int, raw_count: int) -> set[int] | None:
+    """The raw controls that pose an expression at full weight: itself for a raw control, the inputs of a corrective.
+    None when an input of a corrective is no raw control: an RBF pose or ML control (driven by joints), or another
+    corrective (RigLogic weighs every corrective from the controls before correctives, core/riglogic.py, so one
+    that reads another never fires). Raw attributes can't pose it."""
+    e = graph.get(control)
+    if e is None or not e.is_psd:
+        return {control} if control < raw_count else None
+    if any(c >= raw_count for c in e.inputs):
+        return None
+    return set(e.inputs)
+
+
+def apply_order(graph: dict[int, Expression], controls, raw_count: int) -> list[int]:
+    """Controls in the order to apply new shapes to them. A corrective fires in the pose of every expression whose
+    raw controls include its own, so it goes first: by how many raw controls pose each, then by name. Each shape is
+    then taken against a head that already has the new shapes of everything firing in its pose."""
+    def size(c: int) -> int:
+        raw = raw_inputs(graph, c, raw_count)
+        return len(raw) if raw is not None else raw_count + 1
+    return sorted(controls, key=lambda c: (size(c), graph[c].name if c in graph else "", c))
+
+
 def channels_for(dna: DNA, control: int) -> list[int]:
     b = dna.behavior
     return [int(o) for i, o in zip(b.blend_shape_inputs, b.blend_shape_outputs) if int(i) == control]
@@ -143,18 +172,32 @@ def propagate(dna: DNA, graph, control: int, mesh_index: int, rest_delta: np.nda
               strength: float = 1.0, locked: set[int] | None = None) -> list[int]:
     """Push an expression edit into its downstream correctives.
 
-    KEEP: subtract the edit from each corrective so the combined poses look as before.
+    KEEP: change each corrective firing in a pose the edited expression fires in (its inputs contain the edited
+    expression's controls, `pose_set`) so those poses look as before. In a corrective's pose, the affected
+    correctives whose inputs are a subset of its own fire too, so each takes the edit minus what those smaller ones
+    already took back: a three-way corrective is not compensated once per two-way corrective inside it. A locked
+    corrective takes nothing back, and the larger ones take back its part; one whose share is nothing is left alone.
     CARRY: leave correctives alone, so the edit shows in every combination.
     """
     if mode != "KEEP" or strength == 0:
         return []
+    edited = pose_set(graph, control)
+    down = sorted((c for c, e in graph.items() if e.is_psd and c != control and edited < pose_set(graph, c)),
+                  key=lambda c: (len(pose_set(graph, c)), c))
+    taken: dict[int, float] = {}                      # corrective: the multiple of the edit it took back
     changed = []
-    for c in downstream(graph, control):
+    for c in down:
+        inside = pose_set(graph, c)
+        share = -strength - sum(t for d, t in taken.items() if pose_set(graph, d) < inside)
         if locked and c in locked:
+            taken[c] = 0.0
+            continue
+        taken[c] = share
+        if abs(share) < 1e-9:
             continue
         ch = ensure_channel(dna, c, graph[c].name)
         cur = target_delta(dna, mesh_index, ch)
-        set_target_delta(dna, mesh_index, ch, cur - strength * rest_delta)
+        set_target_delta(dna, mesh_index, ch, cur + share * rest_delta)
         changed.append(c)
     return changed
 

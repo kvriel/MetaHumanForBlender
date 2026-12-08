@@ -159,10 +159,11 @@ def map_attr_name(map_name: str) -> str:
 class _Runtime:
     """Cached per-armature data so each update is numpy plus a few foreach_set calls."""
 
-    def __init__(self, arm: bpy.types.Object, kind: str = "head"):
+    def __init__(self, arm: bpy.types.Object, kind: str = "head", dna=None):
         self.kind = kind
         self.path = dna_path(arm, kind)
-        dna = read_dna(self.path, geometry=False)
+        if dna is None:
+            dna = read_dna(self.path, geometry=False)
         self.dna = dna
         self.lod = rig_lod(arm, kind)
         self.previewed = kind == "head" and preview_state(arm) is not None     # built for a game LOD preview
@@ -369,6 +370,13 @@ def read_quats(arm, rt: _Runtime) -> np.ndarray:
             q = pbs[b].matrix_basis.to_quaternion()
             out[i] = (q.x, q.y, q.z, q.w)
     return out
+
+
+def run_from(arm, kind: str, dna) -> None:
+    """Run the rig from a DNA in memory (an edit not written yet), until forget() or a change runtime() checks for.
+    The Expression Editor applies several shapes in a row with it: each is taken against the head the earlier ones
+    made, new channels included."""
+    _runtimes[(owner_key(arm), kind)] = _Runtime(arm, kind, dna)
 
 
 def forget(arm, kind: str) -> None:

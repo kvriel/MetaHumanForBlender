@@ -30,10 +30,16 @@ Add-ons → MetaHuman for Blender** shows the version and environment checks, an
 
 ## Expression Editor
 - **Neutral Pose**: edit or sculpt the head's Basis, then **Apply Neutral**. Joints follow
-  (least-squares matching) and lower LODs are updated.
+  (least-squares matching) and lower LODs are updated. **Neutral From Mesh** takes the neutral
+  from a mesh with the head's LOD 0 topology (a wrapped scan, say).
 - **Expression Poses**: pick an expression, **Sculpt Expression**, sculpt the copy, **Apply
   Sculpt**. The sculpt becomes the expression's corrective shape. Propagation can keep the
-  combination shapes as they were (locked expressions are never changed).
+  combination shapes as they were (locked expressions are never changed). **Apply From Mesh**
+  takes the shape from any mesh with the head's LOD 0 topology; **Apply Collection** applies a
+  collection of them, each named after its expression (`<expression>` or `SCULPT_<expression>`, or
+  an `mfb_expression` property with the full name), expressions before the combination shapes that
+  fire in their pose; nothing changes unless every mesh can be applied. To calibrate from scans:
+  neutral (with Match Joints), skin weights, then expression shapes.
 - **Skin Weights**: weight-paint, then **Apply Skin Weights**.
 - **Joints Matching**: fit joints to the current neutral; copy joint motion between expressions.
 - **Game LOD**: see what each expression still moves (shapes, joints, wrinkle maps) at the level
