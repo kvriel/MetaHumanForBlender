@@ -22,6 +22,8 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "addon"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _plainpath  # noqa: E402,F401  (mfb.dna / mfb.core without Blender)
 from mfb.dna.reader import read_dna  # noqa: E402
 
 dna_path, masks = Path(sys.argv[1]), Path(sys.argv[2])

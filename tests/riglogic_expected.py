@@ -17,6 +17,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _plainpath  # noqa: E402,F401  (mfb.dna / mfb.core without Blender)
 from mfb.core.riglogic import RigLogic  # noqa: E402
 from mfb.core.skeleton import euler_to_matrix  # noqa: E402
 from mfb.dna.reader import read_dna  # noqa: E402
