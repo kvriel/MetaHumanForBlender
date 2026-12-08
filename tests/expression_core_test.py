@@ -6,6 +6,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon"))
 from mfb.core import expression as X  # noqa: E402
+from mfb.core.riglogic import RigLogic  # noqa: E402
 from mfb.core.skeleton import local_matrices, world_matrices  # noqa: E402
 from mfb.dna.reader import read_dna  # noqa: E402
 
@@ -44,6 +45,45 @@ X.set_target_delta(dna, 0, ch, before + 0.1)
 check("set/read blend shape target", np.allclose(X.target_delta(dna, 0, ch), before + 0.1, atol=1e-6))
 new_ch = X.ensure_channel(dna, raw[-1] if not X.channels_for(dna, raw[-1]) else 0, "test_channel")
 check("ensure channel", new_ch >= 0)
+
+# a channel created for an expression without one is driven at every LOD, and each LOD drives what it drove before:
+# with the head's own LOD row counts, with counts that differ at every LOD, and with fewer counts than LODs (RigLogic
+# reads no row at a LOD without a count)
+def lod_case(label, counts=None):
+    lods_dna = read_dna(sys.argv[1], geometry=False)
+    b = lods_dna.behavior
+    if counts is not None:
+        b.blend_shape_lods = np.array(counts(len(b.blend_shape_inputs)), np.uint16)
+    lg = X.expression_graph(lods_dna)
+    bare = next((c for c, e in sorted(lg.items()) if not e.is_psd and not X.channels_for(lods_dna, c)), None)
+    if bare is None:
+        check(f"{label}: an expression without a blend shape channel to test with", False)
+        return
+    lod_count = lods_dna.descriptor.lod_count
+    raw_count = len(lods_dna.definition.raw_control_names)
+    one = np.zeros(raw_count, np.float32); one[bare] = 1.0
+    mixed = np.random.default_rng(2).uniform(0, 1, raw_count).astype(np.float32)
+
+    def weights():
+        return [[RigLogic(lods_dna, lod).evaluate_raw(x).blend_shapes for x in (one, mixed)] for lod in range(lod_count)]
+
+    old_counts = b.blend_shape_lods.tolist()
+    before = weights()
+    ch = X.ensure_channel(lods_dna, bare, lg[bare].name)
+    after = weights()
+    driven = [float(a[0][ch]) for a in after]
+    check(f"{label}: a new channel is driven at every LOD", np.allclose(driven, 1.0),
+          f"LOD row counts {old_counts} -> {b.blend_shape_lods.tolist()}, channel driven {driven}")
+    check(f"{label}: and every LOD drives the other channels as before",
+          all(np.array_equal(a[k][:ch], bf[k]) for a, bf in zip(after, before) for k in (0, 1)))
+    lm = lods_dna.definition.lod_blend_shapes
+    check(f"{label}: and every LOD lists it", all(ch in lm.indices[int(lm.lods[lod])] for lod in range(lod_count)))
+
+
+lod_case("head's LOD counts")
+LODS = dna.descriptor.lod_count
+lod_case("LOD counts that differ at every LOD", lambda n: [max(0, n - k * (n // LODS)) for k in range(LODS)][:-1] + [0])
+lod_case("fewer LOD counts than LODs", lambda n: [n, n // 2])
 
 m = dna.meshes[0]
 shift = np.array([0.0, 0.5, 0.0])
