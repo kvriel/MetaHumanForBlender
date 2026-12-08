@@ -43,8 +43,9 @@ def _dna(arm):
 
 
 def _head_mesh(arm, lod=0):
+    """The assembled head mesh of a LOD. A mesh a game LOD preview built goes away when the preview ends: never it."""
     for o in arm.children:
-        if o.type == "MESH" and o.data.name.split(".")[0] == f"head_lod{lod}_mesh":
+        if o.type == "MESH" and o.data.name.split(".")[0] == f"head_lod{lod}_mesh" and G.PROP_BUILT not in o:
             return o
     return None
 
@@ -106,6 +107,15 @@ def _evaluated_coords(context, obj) -> np.ndarray:
     me.vertices.foreach_get("co", co)
     ev.to_mesh_clear()
     return co.reshape(-1, 3)
+
+
+def _evaluated_count(context, obj) -> int:
+    """How many vertices the object has after its modifiers, in the current pose."""
+    ev = obj.evaluated_get(context.evaluated_depsgraph_get())
+    me = ev.to_mesh()
+    n = len(me.vertices)
+    ev.to_mesh_clear()
+    return n
 
 
 def _basis_coords(obj) -> np.ndarray:
@@ -403,9 +413,16 @@ class MFB_OT_expr_apply_sculpt(_ExprOp):
             self.report({"ERROR"}, why)
             return {"CANCELLED"}
         head = _head_mesh(arm)
+        if head is None:
+            self.report({"ERROR"}, f"{arm.name} has no LOD 0 head mesh")
+            return {"CANCELLED"}
         if len(sculpt.data.vertices) != len(head.data.vertices):
             self.report({"ERROR"}, f"{sculpt.name} has {len(sculpt.data.vertices)} vertices, the head of "
                                    f"{arm.name} {len(head.data.vertices)}: it was made from another head")
+            return {"CANCELLED"}
+        modified = f"A modifier on {head.name} changes its vertex count: turn it off"
+        if _evaluated_count(context, head) != len(head.data.vertices):
+            self.report({"ERROR"}, modified)
             return {"CANCELLED"}
         _end_game_preview(self, arm)
         control = int(sculpt["mfb_sculpt_for"])
@@ -415,6 +432,9 @@ class MFB_OT_expr_apply_sculpt(_ExprOp):
         space = _space(arm, dna)
         _set_raw(arm, _expression_values(arm, graph, control))
         posed = _evaluated_coords(context, head)
+        if len(posed) != len(head.data.vertices):   # a modifier whose vertex count depends on the pose
+            self.report({"ERROR"}, modified)
+            return {"CANCELLED"}
         sc = np.zeros(len(sculpt.data.vertices) * 3, np.float32)
         sculpt.data.vertices.foreach_get("co", sc)
         posed_delta_b = (sc.reshape(-1, 3) @ np.array(sculpt.matrix_world.to_3x3()).T

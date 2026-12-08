@@ -129,6 +129,9 @@ To use the new DNA in Unreal, see [Export to Unreal](export-to-unreal.md).
 - **A sculpt object from an earlier version isn't used.** Older sculpt objects don't say which
   character they belong to. With more than one character in the file, make a new one with
   **Sculpt Expression**.
+- **"A modifier on … changes its vertex count".** A modifier on the head (Subdivision Surface,
+  Decimate, Weld…) gives it more or fewer vertices than the sculpt object. Turn it off in the
+  viewport, then click **Apply Sculpt** again.
 - **The sculpt didn't take.** Go back to Object Mode before you click **Apply Sculpt**.
 - **The face stays in an expression, and the board doesn't move it.** Click **Neutral**, then
   **Face Board** in the Face Rig panel.

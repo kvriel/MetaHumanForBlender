@@ -10,6 +10,7 @@ import traceback
 from pathlib import Path
 
 import bpy
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "addon"))
@@ -18,6 +19,7 @@ from _testutil import reset_scene  # noqa: E402
 import mfb  # noqa: E402
 from mfb.blender import expression_ui as XU, game_lod as G  # noqa: E402
 from mfb.blender.assemble import AssembleOptions, assemble  # noqa: E402
+from mfb.core import expression as X  # noqa: E402
 
 head_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
 out = Path(out)
@@ -124,6 +126,53 @@ try:
         err = str(exc)
     check("with neither, it asks which one", err is not None and "2 sculpt meshes" in err and alive(first)
           and alive(second), err or "ran")
+    bpy.data.objects.remove(first)
+    bpy.data.objects.remove(second)
+
+    # a game LOD 0 preview while B's head is hidden for sculpting builds a LOD 0 head of its own, which ending the
+    # preview deletes: Apply Sculpt must read B's assembled head
+    b_arm = arms["B"]
+    b_head = XU._head_mesh(b_arm)
+    sculpt = sculpt_for(b_arm)
+    G.start(b_arm, XU._dna(b_arm), 0)
+    temp = [o for o in b_arm.children if G.PROP_BUILT in o and o.data.name.startswith("head_lod0_mesh")]
+    if temp:
+        temp[0].name = "!temp_head"                     # first among the armature's children
+    first_head = next(o for o in b_arm.children if o.type == "MESH" and o.data.name.startswith("head_lod0_mesh"))
+    check("a LOD 0 preview built a head of its own, first among B's children", temp and first_head == temp[0])
+    check("the head the Expression Editor edits is the assembled one", XU._head_mesh(b_arm) == b_head)
+    err = apply(b_arm)
+    check("Apply Sculpt during that preview reads the assembled head", err is None and not alive(sculpt)
+          and alive(b_head) and not G.previewing(b_arm), err or "")
+
+    def jaw_delta():
+        dna = XU._dna(b_arm)
+        jaw = next(c for c, e in X.expression_graph(dna).items() if e.name == "jawOpen")
+        return X.target_delta(dna, int(b_head["mfb_mesh_index"]), X.channels_for(dna, jaw)[0]).copy()
+
+    # a modifier that changes the head's vertex count: the posed head no longer matches the sculpt
+    for o in G.sculpts(b_arm, bpy.context.scene.objects):   # whatever the case above left
+        bpy.data.objects.remove(o)
+    b_head.hide_set(False)
+    sculpt = sculpt_for(b_arm)
+    was = jaw_delta()
+    subd = b_head.modifiers.new("subd", "SUBSURF")
+    subd.levels = 1
+    err = apply(b_arm)
+    b_head.modifiers.remove(subd)
+    check("a head whose modifiers change its vertex count is refused, nothing changed",
+          err is not None and "changes its vertex count" in err and alive(sculpt)
+          and np.array_equal(was, jaw_delta()), err or "ran")
+    # one whose count changes only in the expression's pose: Apply Sculpt checks the posed head too
+    evaluated = XU._evaluated_coords
+    XU._evaluated_coords = lambda context, obj: evaluated(context, obj)[:1]
+    try:
+        err = apply(b_arm)
+    finally:
+        XU._evaluated_coords = evaluated
+    check("a head whose vertex count changes in the expression's pose is refused, nothing changed",
+          err is not None and "changes its vertex count" in err and alive(sculpt)
+          and np.array_equal(was, jaw_delta()), err or "ran")
 except Exception:
     traceback.print_exc()
     results.append(False)
