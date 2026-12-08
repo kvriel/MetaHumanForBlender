@@ -29,7 +29,10 @@ The Expression Editor has four tabs; the others have their own pages:
       isn't selected for you).
    3. Sculpt the change, then **go back to Object Mode.**
    4. Click **Apply Sculpt.** The change becomes the expression's corrective shape, the sculpt
-      object is deleted (tick **Keep Sculpt Mesh** to keep it) and the head comes back.
+      object is deleted (tick **Keep Sculpt Mesh** to keep it) and the head comes back. It uses
+      the sculpt object made for the character picked in the editor, never another character's.
+      If that character has several, it uses the active object, or else the one made for the
+      selected expression.
 5. **Before you apply, choose the Propagation.** It decides what happens to the combination
    shapes that build on this expression:
    - **Keep Combinations** takes the change out of them again, so combined poses look the same as
@@ -117,9 +120,15 @@ To use the new DNA in Unreal, see [Export to Unreal](export-to-unreal.md).
   rig at the top (step 1).
 - **The list is empty, or a button gives a Python error.** Click the refresh button next to the
   rig picker so the list fills, and select an expression in it.
-- **"Make a sculpt mesh first".** Click **Sculpt Expression** before **Apply Sculpt**.
-- **Apply Sculpt applied the wrong sculpt.** It uses the first `SCULPT_…` object in the scene.
-  Delete sculpt meshes you kept from earlier (**Keep Sculpt Mesh**) before sculpting the next one.
+- **"No sculpt mesh for …".** The character picked in the editor has no sculpt object: click
+  **Sculpt Expression** before **Apply Sculpt**. A sculpt object made for another character
+  doesn't count.
+- **"… has 2 sculpt meshes".** Click the one to apply in the Outliner so it's the active object,
+  or select its expression in the list. Or delete the ones you kept from earlier (**Keep Sculpt
+  Mesh**).
+- **A sculpt object from an earlier version isn't used.** Older sculpt objects don't say which
+  character they belong to. With more than one character in the file, make a new one with
+  **Sculpt Expression**.
 - **The sculpt didn't take.** Go back to Object Mode before you click **Apply Sculpt**.
 - **The face stays in an expression, and the board doesn't move it.** Click **Neutral**, then
   **Face Board** in the Face Rig panel.

@@ -33,6 +33,7 @@ SUITES = [
     ("Body rig (RBF, twist)", "blender_body_rig_test.py", ["--", ARCH, str(OUT / "body_rig")]),
     ("Pose Editor", "blender_pose_test.py", ["--", ARCH, str(OUT / "pose")]),
     ("Expression Editor", "blender_expression_test.py", ["--", TMPL, str(OUT / "expr")]),
+    ("Sculpt owner", "blender_sculpt_owner_test.py", ["--", TMPL, str(OUT / "sculpt_owner")]),
     ("Centimetres", "blender_units_test.py", ["--", TMPL, str(OUT / "units")]),
     ("Metre DNA", "blender_metre_dna_test.py", ["--", TMPL, str(OUT / "metre_dna"), ARCH + r"\SKM_Body.dna"]),
     ("Face board units", "blender_faceboard_units_test.py", ["--", TMPL]),

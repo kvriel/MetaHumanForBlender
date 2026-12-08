@@ -371,6 +371,25 @@ def _skin_linear(arm, dna, mesh_index, space):
     return X.skinning_linear(m.skin_weights, m.skin_joints, lin)
 
 
+def _pick_sculpt(context, arm) -> tuple[bpy.types.Object | None, str]:
+    """The sculpt mesh Apply Sculpt uses for this character, or None and why. Only sculpt meshes made for this
+    armature count (one made before sculpts recorded their armature only when the file has no other head rig).
+    Of several: the active object, else the one made for the selected expression."""
+    mine = G.sculpts(arm, context.scene.objects)
+    if not mine:
+        return None, f"No sculpt mesh for {arm.name}: make one with Sculpt Expression"
+    if len(mine) == 1:
+        return mine[0], ""
+    if context.active_object in mine:
+        return context.active_object, ""
+    e = _current(context)
+    match = [o for o in mine if e is not None and int(o["mfb_sculpt_for"]) == e.control]
+    if len(match) == 1:
+        return match[0], ""
+    return None, (f"{arm.name} has {len(mine)} sculpt meshes: make the one to apply the active object, "
+                  f"or select its expression")
+
+
 class MFB_OT_expr_apply_sculpt(_ExprOp):
     """Turn the sculpt mesh into the expression's shape (corrective blend shape), with propagation"""
     bl_idname = "mfb.expr_apply_sculpt"
@@ -379,15 +398,19 @@ class MFB_OT_expr_apply_sculpt(_ExprOp):
     def execute(self, context):
         st = _st(context)
         arm = _arm(context)
-        sculpt = next((o for o in context.scene.objects if "mfb_sculpt_for" in o), None)
+        sculpt, why = _pick_sculpt(context, arm)
         if sculpt is None:
-            self.report({"ERROR"}, "Make a sculpt mesh first")
+            self.report({"ERROR"}, why)
+            return {"CANCELLED"}
+        head = _head_mesh(arm)
+        if len(sculpt.data.vertices) != len(head.data.vertices):
+            self.report({"ERROR"}, f"{sculpt.name} has {len(sculpt.data.vertices)} vertices, the head of "
+                                   f"{arm.name} {len(head.data.vertices)}: it was made from another head")
             return {"CANCELLED"}
         _end_game_preview(self, arm)
         control = int(sculpt["mfb_sculpt_for"])
         dna = _dna(arm)
         graph = X.expression_graph(dna)
-        head = _head_mesh(arm)
         mi = int(head["mfb_mesh_index"])
         space = _space(arm, dna)
         _set_raw(arm, _expression_values(arm, graph, control))
