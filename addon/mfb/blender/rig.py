@@ -576,18 +576,19 @@ def _wire_eye_aim(board, arm, look, aim_follow, follow_bone, offsets: dict, draw
         _follow_head(board, arm, follow_bone, aim_follow, owner=board.pose.bones[faceboard.AIM])
 
 
-def build_eye_aim(arm, collection, eye_distance: float = 0.35) -> bpy.types.Object | None:
+def build_eye_aim(arm, collection, eye_distance: float = 0.35, size: float = 1.0) -> bpy.types.Object | None:
     """Eye aim controls of rigs whose board has no eye aim bones: empties, a centre control in front
-    of the face with one target per eye, and a look_at switch on the centre one."""
+    of the face with one target per eye, and a look_at switch on the centre one. `eye_distance` is in
+    metres; `size` is the scene units per metre."""
     eyes = [arm.data.bones.get(n) for n in EYE_BONES]
     if not all(eyes):
         return None
     mw = arm.matrix_world
     left, right = mw @ eyes[0].head_local, mw @ eyes[1].head_local
-    centre = (left + right) / 2 + Vector((0.0, -eye_distance, 0.0))
+    centre = (left + right) / 2 + Vector((0.0, -eye_distance * size, 0.0))
     c = bpy.data.objects.new("CTRL_C_eyesAim", None)
     c.empty_display_type = "CIRCLE"
-    c.empty_display_size = 0.04
+    c.empty_display_size = 0.04 * size
     c.rotation_euler = (math.pi / 2, 0, 0)
     c.location = centre
     collection.objects.link(c)
@@ -595,7 +596,7 @@ def build_eye_aim(arm, collection, eye_distance: float = 0.35) -> bpy.types.Obje
     for side, eye_pos in (("L", left), ("R", right)):
         t = bpy.data.objects.new(f"CTRL_{side}_eyeAim", None)
         t.empty_display_type = "SPHERE"
-        t.empty_display_size = 0.012
+        t.empty_display_size = 0.012 * size
         collection.objects.link(t)
         t.parent = c
         # c is turned 90° about X, so its local X is still world X
@@ -604,18 +605,21 @@ def build_eye_aim(arm, collection, eye_distance: float = 0.35) -> bpy.types.Obje
     return c
 
 
-def setup_rig(arm: bpy.types.Object, collection: bpy.types.Collection, lod: int = 0) -> bpy.types.Object:
-    """Create the face board, eye aim controls and face-root attributes; switch on live RigLogic."""
+def setup_rig(arm: bpy.types.Object, collection: bpy.types.Collection, lod: int = 0,
+              size: float = 1.0) -> bpy.types.Object:
+    """Create the face board, eye aim controls and face-root attributes; switch on live RigLogic. `size` is the
+    scene units per metre the character was assembled at (100 in centimetres): the board, its place beside the
+    face and the eye aim's distance from the eyes scale with it."""
     dna = read_dna(head_dna_path(arm), geometry=False)
     rl = RigLogic(dna, lod)
     for pb in arm.pose.bones:
         pb.rotation_mode = "XYZ"
     root_bone = arm.data.bones.get(FACE_ROOT) or arm.data.bones[0]
     origin = arm.matrix_world @ root_bone.head_local
-    origin.x += 0.25
-    origin.z += 0.12
+    origin.x += 0.25 * size
+    origin.z += 0.12 * size
     board = faceboard.build_faceboard(f"{arm.name}_faceboard", dna.definition.gui_control_names,
-                                      rl.gui_min, rl.gui_max, collection, origin)
+                                      rl.gui_min, rl.gui_max, collection, origin, size)
     arm[PROP_BOARD_NAME] = board.name
     arm[PROP_LOD] = lod
     arm[PROP_DRIVE] = "BOARD"
@@ -635,13 +639,14 @@ def setup_rig(arm: bpy.types.Object, collection: bpy.types.Collection, lod: int 
         # the eye aim as bones of the board, picked in Pose Mode with the knobs
         mw = arm.matrix_world
         left, right = mw @ eyes[0].head_local, mw @ eyes[1].head_local
-        made = faceboard.build_eye_aim(board, (left + right) / 2 + Vector((0.0, -0.35, 0.0)), left, right, collection)
+        made = faceboard.build_eye_aim(board, (left + right) / 2 + Vector((0.0, -0.35 * size, 0.0)), left, right,
+                                       collection)
         bpy.context.view_layer.update()
         lines = _look_lines(board, arm, collection)
         _wire_eye_aim(board, arm, look, follow_switch(arm, "aim"), follow_bone, made["offsets"], made["drawing"], lines)
         aim = None
     else:
-        aim = build_eye_aim(arm, collection)
+        aim = build_eye_aim(arm, collection, size=size)
         if aim is not None:
             arm[PROP_AIM_NAME] = aim.name
     if follow_bone:

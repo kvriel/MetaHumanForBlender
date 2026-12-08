@@ -7,7 +7,7 @@ from pathlib import Path
 
 import bpy
 
-from ..core.space import Space
+from ..core.space import UNIT_TO_METRES, Space
 from ..dna.reader import DNA, read_dna
 from . import materials, rig
 from .build import (PROP_DNA_PATH, PROP_ROLE, BuildOptions, build_armature, build_combined_armature,
@@ -223,5 +223,7 @@ def assemble(opts: AssembleOptions) -> dict:
 
     # face board + live RigLogic
     if head and opts.face_board:
-        result["face_board"] = rig.setup_rig(armatures["head"], rig_coll, lod=lowest)
+        # the board at the size the head was built at: scene units per metre of the head's DNA
+        size = spaces["head"].s / UNIT_TO_METRES.get(head.descriptor.translation_unit, 0.01)
+        result["face_board"] = rig.setup_rig(armatures["head"], rig_coll, lod=lowest, size=size)
     return result
