@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import os
+import tempfile
 import time
 from pathlib import Path
 
@@ -62,6 +63,11 @@ def forget_dna(arm, kind) -> None:
     _dna_cache.pop((rig.owner_key(arm), kind), None)
 
 
+def replace_dna(arm, kind, dna) -> None:
+    """Put a DNA back as the working DNA (one copied before an edit that failed), for the armature's DNA file."""
+    _dna_cache[(rig.owner_key(arm), kind)] = (arm[KIND_PROP[kind]], dna)
+
+
 def has_working_dna(arm, kind) -> bool:
     """Whether the working DNA is already in memory (reading it takes a moment, too long for drawing a panel)."""
     return (rig.owner_key(arm), kind) in _dna_cache
@@ -106,16 +112,20 @@ def _own_working_copy(arm, kind) -> Path | None:
 
 
 def _new_working_copy(arm, kind) -> Path:
-    """A path next to the .blend file that no file has yet: <original>_edit.dna, else <original>_edit_2.dna, ...
+    """A path next to the .blend file that no file had: <original>_edit.dna, else <original>_edit_2.dna, ...
     Every MetaHuman head from MetaHuman Creator is head.dna, so the first name is often taken by another
-    character or another .blend file."""
+    character or another .blend file. The name is taken by creating the file (empty), so another Blender
+    committing at the same moment takes the next one."""
     folder = Path(bpy.path.abspath("//")) if bpy.data.filepath else Path(bpy.app.tempdir)
     stem = Path(arm[ORIGINAL_PROP.format(kind=kind)]).stem
     path, n = folder / f"{stem}_edit.dna", 1
-    while path.exists():
-        n += 1
-        path = folder / f"{stem}_edit_{n}.dna"
-    return path
+    while True:
+        try:
+            with open(path, "xb"):
+                return path
+        except FileExistsError:
+            n += 1
+            path = folder / f"{stem}_edit_{n}.dna"
 
 
 def commit(context, message: str) -> None:
@@ -129,14 +139,32 @@ def commit(context, message: str) -> None:
     original_key = ORIGINAL_PROP.format(kind=st.kind)
     if original_key not in arm:
         arm[original_key] = arm[prop]
-    path = _own_working_copy(arm, st.kind) or _new_working_copy(arm, st.kind)
-    write_dna(dna, path)
+    path = _own_working_copy(arm, st.kind)
+    reserved = path is None
+    if reserved:
+        path = _new_working_copy(arm, st.kind)
+    # written to a file of its own next to it, then put in its place: a write that fails leaves the working copy
+    # as it was (a new one's empty reservation is removed), and another file is never touched
+    written = False
+    try:
+        fd, part = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".part")
+        os.close(fd)
+        try:
+            write_dna(dna, part)
+            os.replace(part, path)
+            written = True
+        finally:
+            if os.path.exists(part):
+                os.unlink(part)
+    finally:
+        if reserved and not written:
+            path.unlink(missing_ok=True)
+    global commits
+    commits += 1                            # the file is written: from here on, the edit is saved
     arm[prop] = str(path)
     arm[WORKING_PROP.format(kind=st.kind)] = {"path": str(path), **_working_owner(arm)}
     _dna_cache[(rig.owner_key(arm), st.kind)] = (arm[prop], dna)    # what is in memory is what was just written
     rig.forget(arm, st.kind)
-    global commits
-    commits += 1
     refresh_lists(context)
     log(context, "INFO", message)
 
