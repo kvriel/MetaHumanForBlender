@@ -18,7 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty
 
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
-from . import rig
+from . import game_lod, rig
 
 
 
@@ -197,7 +197,7 @@ class MFB_OT_export_unreal(bpy.types.Operator):
                     p = out / f"{name}_{kind}.dna"
                     write_dna(read_dna(arm[prop]), p)
                     written.append(p.name)
-        meshes = [o for o in arm.children if o.type == "MESH"]
+        meshes = [o for o in arm.children if o.type == "MESH" and not o.get(game_lod.PROP_BUILT)]
         if self.character:
             p = out / f"{name}.fbx"
             export_character_fbx(p, arm, meshes)

@@ -8,6 +8,7 @@
 - Joint matching (least squares): after the neutral face changes, each joint moves by the
   skin-weighted mean of its vertices' displacement (minimises sum w^2 |dv - t|^2).
 - LOD transfer: carry a LOD0 displacement to another LOD with inverse-distance weights.
+- LOD reach: what each expression still moves at a lower level of detail (shapes, joints, wrinkle maps).
 """
 from __future__ import annotations
 
@@ -248,3 +249,159 @@ def set_skin_weights(dna: DNA, mesh_index: int, weights: list[np.ndarray], joint
         s = w.sum()
         new_w.append((w / s if s > 0 else w).astype(np.float32)); new_j.append(j.astype(np.uint16))
     m.skin_weights, m.skin_joints = new_w, new_j
+
+
+# --------------------------------------------------------------------------- levels of detail
+
+
+@dataclass
+class LODReach:
+    """What each control moves at one level of detail. The arrays are indexed by control (raw, PSD, ...)
+    and count distinct blend shape channels, joints and animated (wrinkle) maps; the totals count them
+    for the whole rig."""
+    lod: int
+    shapes: np.ndarray
+    joints: np.ndarray
+    maps: np.ndarray
+    shapes_total: int
+    joints_total: int
+    maps_total: int
+
+
+def _rows(lods: np.ndarray, lod: int) -> int:
+    return int(lods[lod]) if lod < len(lods) else 0
+
+
+def _for_lod(mapping, lod: int) -> np.ndarray | None:
+    return mapping.for_lod(lod).astype(np.int64) if lod < len(mapping.lods) else None
+
+
+def _twist_swing_writes(dna: DNA) -> dict[int, tuple[tuple, bool]]:
+    """Per twist or swing output joint, the driver controls of the setup that writes its rotation last, and
+    whether that rotation moves. As core.rbf.TwistSwingEval: one swing and one twist per driver (the last ones
+    given), drivers in turn, a driver's swing outputs and then its twist outputs; a twist output with blend weight
+    1 always gets the rest rotation."""
+    ts = dna.twist_swing
+    setups: dict[tuple, dict] = {}
+    for kind, items in (("swing", ts.swings if ts else []), ("twist", ts.twists if ts else [])):
+        for s in items:
+            setups.setdefault(tuple(int(i) for i in s.input_control_indices), {})[kind] = s
+    final: dict[int, tuple[tuple, bool]] = {}
+    for key, parts in setups.items():
+        for kind in ("swing", "twist"):
+            s = parts.get(kind)
+            for w, j in zip(s.blend_weights if s else [], s.output_joint_indices if s else []):
+                final[int(j)] = (key, kind == "swing" or float(w) != 1.0)
+    return final
+
+
+def _uncovered(lo: float, hi: float, spans: list[tuple[float, float]]) -> bool:
+    """Whether some of [lo, hi] lies outside every closed interval in spans."""
+    if lo == hi:
+        return not any(a <= lo <= b for a, b in spans)
+    x = lo
+    for a, b in sorted(spans):
+        if b < x:
+            continue
+        if a > x:
+            return True
+        x = max(x, b)
+        if x >= hi:
+            return False
+    return x < hi
+
+
+def _first_match(am, n: int) -> np.ndarray:
+    """Rows of the first n of a conditional table that can be the first matching row of their run (consecutive
+    rows with the same input and output), which is the only one RigLogic uses for an input value."""
+    inp, out = am.input_indices[:n], am.output_indices[:n]
+    lo = np.minimum(am.from_values[:n], am.to_values[:n])
+    hi = np.maximum(am.from_values[:n], am.to_values[:n])
+    usable = np.ones(n, bool)
+    start = 0
+    for r in range(1, n + 1):
+        if r == n or inp[r] != inp[r - 1] or out[r] != out[r - 1]:
+            for k in range(start + 1, r):          # runs of one row, the usual case, need nothing
+                usable[k] = _uncovered(float(lo[k]), float(hi[k]),
+                                       [(float(lo[q]), float(hi[q])) for q in range(start, k)])
+            start = r
+    return usable
+
+
+def _per_control(controls: np.ndarray, targets: np.ndarray, size: int) -> np.ndarray:
+    """Distinct targets per control, from parallel arrays of (control, target)."""
+    if not len(controls):
+        return np.zeros(size, np.int64)
+    span = int(targets.max()) + 1
+    pairs = np.unique(controls * span + targets)         # one key per (control, target)
+    return np.bincount(pairs // span, minlength=size)
+
+
+def lod_reach(dna: DNA, lod: int) -> LODReach:
+    """What each control still moves at `lod`, as RigLogic evaluates it there.
+
+    At a level of detail RigLogic reads only the first rows of the blend shape mapping, of each joint
+    group and of the animated maps table (behavior.*_lods). A control can therefore lose its blend shape,
+    some of its joints or its wrinkle maps at a lower LOD. A blend shape counts only when a mesh of the
+    LOD has a target for its channel, and a joint or map only when the LOD lists it, since anything else
+    cannot show at that LOD. Where rows write one blend shape channel or one joint attribute, the last one
+    wins. A wrinkle map row counts if it can be the first matching row of its run and its slope or cut isn't
+    0. Twist and swing joints get their rotation from their driver joint, which overwrites what joint groups
+    give their rotation: RigLogic keeps one twist and one swing per driver, the last ones, and where several
+    drivers write a joint, the last one wins.
+
+    Not resolved: a row that reads an RBF pose control counts even if the solver producing that control is
+    not evaluated at this LOD (rbf.lod_solvers).
+    """
+    d, b = dna.definition, dna.behavior
+    inputs = [b.blend_shape_inputs, b.animated_maps.input_indices, *(g.input_indices for g in b.joint_groups)]
+    size = max(len(d.raw_control_names) + b.psd_count, max((int(a.max()) + 1 for a in inputs if len(a)), default=0))
+
+    n = _rows(b.blend_shape_lods, lod)
+    s_in, s_out = b.blend_shape_inputs[:n].astype(np.int64), b.blend_shape_outputs[:n].astype(np.int64)
+    _, last = np.unique(s_out[::-1], return_index=True)          # the last row per channel is the one that counts
+    keep = np.sort(len(s_out) - 1 - last)
+    s_in, s_out = s_in[keep], s_out[keep]
+    mesh_ids = _for_lod(d.lod_meshes, lod)
+    meshes = [dna.meshes[m] if m < len(dna.meshes) else None for m in (mesh_ids if mesh_ids is not None else [])]
+    if mesh_ids is not None and all(m is not None and m.complete for m in meshes):   # else rows are all we know
+        keep = np.isin(s_out, np.array(sorted({t.channel for m in meshes for t in m.blend_shapes}), np.int64))
+        s_in, s_out = s_in[keep], s_out[keep]
+
+    listed = _for_lod(d.lod_joints, lod)
+    in_lod = np.ones(len(d.joint_names), bool) if listed is None else np.isin(np.arange(len(d.joint_names)), listed)
+    twisted = np.zeros(len(d.joint_names), bool)
+    j_in, j_out = [np.zeros(0, np.int64)], [np.zeros(0, np.int64)]
+    for joint, (ins, moves) in _twist_swing_writes(dna).items():
+        twisted[joint] = True
+        if moves and in_lod[joint]:
+            j_in.append(np.array(ins, np.int64)); j_out.append(np.full(len(ins), joint, np.int64))
+    rows = [_rows(g.lods, lod) for g in b.joint_groups]
+    written = np.concatenate([np.zeros(0, np.int64)] + [g.output_indices[:n].astype(np.int64)
+                                                         for g, n in zip(b.joint_groups, rows)])
+    _, last = np.unique(written[::-1], return_index=True)       # groups write in turn: the last write wins
+    final = np.zeros(len(written), bool)
+    final[len(written) - 1 - last] = True
+    start = 0
+    for g, n in zip(b.joint_groups, rows):
+        kept = np.nonzero(final[start:start + n])[0]
+        start += n
+        r, c = np.nonzero(g.values[kept])
+        outputs = g.output_indices[kept[r]].astype(np.int64)
+        joints = outputs // 9
+        keep = in_lod[joints] & ~(twisted[joints] & np.isin(outputs % 9, (3, 4, 5)))
+        j_in.append(g.input_indices[c].astype(np.int64)[keep]); j_out.append(joints[keep])
+    j_in, j_out = np.concatenate(j_in), np.concatenate(j_out)
+
+    am = b.animated_maps
+    n = _rows(b.animated_map_lods, lod)
+    live = _first_match(am, n) & ((am.slope_values[:n] != 0) | (am.cut_values[:n] != 0))
+    m_in, m_out = am.input_indices[:n].astype(np.int64)[live], am.output_indices[:n].astype(np.int64)[live]
+    listed = _for_lod(d.lod_animated_maps, lod)
+    if listed is not None:
+        keep = np.isin(m_out, listed)
+        m_in, m_out = m_in[keep], m_out[keep]
+
+    return LODReach(lod, _per_control(s_in, s_out, size), _per_control(j_in, j_out, size),
+                    _per_control(m_in, m_out, size), len(np.unique(s_out)), len(np.unique(j_out)),
+                    len(np.unique(m_out)))

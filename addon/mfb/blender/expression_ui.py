@@ -18,6 +18,7 @@ from ..core import dna_edit as E
 from ..core import expression as X
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
+from . import game_lod as G
 from . import pose_ui, rig
 from .ctx import set_mode
 
@@ -59,9 +60,24 @@ def ex_commit(context, message: str) -> None:
     st.status = message
 
 
+_reach_cache: dict[tuple[str, int], tuple[object, int, X.LODReach]] = {}
+
+
+def _reach(arm, lod: int) -> X.LODReach | None:
+    """What each expression moves at `lod`, once the working DNA is in memory (None before)."""
+    if not pose_ui.has_working_dna(arm, "head"):
+        return None
+    dna = _dna(arm)
+    hit = _reach_cache.get((rig.owner_key(arm), lod))
+    if hit is None or hit[0] is not dna or hit[1] != pose_ui.commits:
+        hit = _reach_cache[(rig.owner_key(arm), lod)] = (dna, pose_ui.commits, X.lod_reach(dna, lod))
+    return hit[2]
+
+
 def _refresh(context) -> None:
     st = _st(context)
     arm = _arm(context)
+    _reach_cache.clear()                        # edits change what each LOD keeps
     keep = {e.control: (e.locked, e.colour) for e in st.expressions}
     st.expressions.clear()
     if arm is None:
@@ -121,6 +137,9 @@ def _set_raw(arm, values: dict[str, float]) -> None:
             root[attr] = float(values.get(attr, 0.0))
     rig.update_rig(arm, force=True)
     bpy.context.view_layer.update()
+    st = getattr(bpy.context.scene, "mfb_expr", None)
+    if st is not None and st.armature == arm and G.previewing(arm):     # the preview's face rig runs now
+        st.status = _preview_status(G.preview_lod(arm), G.built_count(arm), True)
 
 
 def _expression_values(arm, graph, control) -> dict[str, float]:
@@ -163,9 +182,25 @@ class MFB_Bookmark(bpy.types.PropertyGroup):
     values: StringProperty()                    # JSON {raw attribute: value}
 
 
+def _get_game_lod(self) -> int:
+    arm = self.armature
+    return G.game_lod(arm) if arm is not None else 0
+
+
+def _set_game_lod(self, value: int) -> None:
+    arm = self.armature
+    if arm is not None and arm.get("mfb_head_dna"):
+        lod, moved = G.set_game_lod(arm, _dna(arm), value)
+        if moved is not None:
+            self.status = _preview_status(lod, *moved)
+
+
 class MFB_ExprState(bpy.types.PropertyGroup):
     armature: PointerProperty(type=bpy.types.Object, name="Head Rig",
                               poll=lambda s, o: o.type == "ARMATURE" and bool(o.get("mfb_head_dna")))
+    game_lod: IntProperty(name="Game LOD", min=0, max=7, get=_get_game_lod, set=_set_game_lod,
+                          description="The level of detail the game shows this face at. The editor shows which "
+                                      "shapes, joints and wrinkle maps of each expression still work there")
     mode: EnumProperty(name="Editing Mode", items=(
         ("NEUTRAL", "Neutral Pose", "Reshape the face at rest"),
         ("EXPRESSION", "Expression Poses", "Sculpt what an expression looks like"),
@@ -265,6 +300,39 @@ class MFB_OT_expr_neutral(_ExprOp):
         return {"FINISHED"}
 
 
+class MFB_OT_expr_game_lod_preview(_ExprOp):
+    """Show the face at the game LOD, with its meshes and RigLogic at that LOD. Click again to go back"""
+    bl_idname = "mfb.expr_game_lod_preview"
+    bl_label = "Preview Game LOD"
+
+    def execute(self, context):
+        st = _st(context)
+        arm = _arm(context)
+        if G.previewing(arm):
+            G.stop(arm)
+            st.status = "Game LOD preview off"
+            return {"FINISHED"}
+        if arm.get(rig.PROP_EDITING) == "head":
+            self.report({"ERROR"}, "Finish editing the pose in the Pose Editor first")
+            return {"CANCELLED"}
+        lod = G.game_lod(arm)
+        st.status = _preview_status(lod, *G.start(arm, _dna(arm), lod))
+        return {"FINISHED"}
+
+
+def _preview_status(lod: int, built: int, ran: bool) -> str:
+    if not ran:
+        return f"Showing LOD {lod} meshes only: the face rig isn't running (no face board?)"
+    return f"Showing LOD {lod}" + (f" ({built} meshes built)" if built else "")
+
+
+def _end_game_preview(op, arm) -> None:
+    """Sculpts are made on LOD 0, where the shapes are: a game LOD preview stops first."""
+    if G.previewing(arm):
+        G.stop(arm)
+        op.report({"INFO"}, "Game LOD preview off: sculpting works on LOD 0")
+
+
 class MFB_OT_expr_sculpt(_ExprOp):
     """Make a sculpt mesh of the head in the selected expression"""
     bl_idname = "mfb.expr_sculpt"
@@ -272,6 +340,7 @@ class MFB_OT_expr_sculpt(_ExprOp):
 
     def execute(self, context):
         arm = _arm(context)
+        _end_game_preview(self, arm)
         e = _current(context)
         head = _head_mesh(arm)
         _set_raw(arm, _expression_values(arm, _graph(arm), e.control))
@@ -285,6 +354,7 @@ class MFB_OT_expr_sculpt(_ExprOp):
         sculpt.data.vertices.foreach_set("co", co.ravel())
         sculpt.data.update()
         sculpt["mfb_sculpt_for"] = e.control
+        sculpt[G.SCULPT_RIG] = _arm(context)
         context.scene.collection.objects.link(sculpt)
         head.hide_set(True)
         return {"FINISHED"}
@@ -313,6 +383,7 @@ class MFB_OT_expr_apply_sculpt(_ExprOp):
         if sculpt is None:
             self.report({"ERROR"}, "Make a sculpt mesh first")
             return {"CANCELLED"}
+        _end_game_preview(self, arm)
         control = int(sculpt["mfb_sculpt_for"])
         dna = _dna(arm)
         graph = X.expression_graph(dna)
@@ -354,6 +425,7 @@ class MFB_OT_expr_previews(_ExprOp):
     def execute(self, context):
         st = _st(context)
         arm = _arm(context)
+        _end_game_preview(self, arm)
         graph = _graph(arm)
         head = _head_mesh(arm)
         e = _current(context)
@@ -432,6 +504,7 @@ class MFB_OT_expr_apply_neutral(_ExprOp):
     def execute(self, context):
         st = _st(context)
         arm = _arm(context)
+        _end_game_preview(self, arm)
         dna = _dna(arm)
         head = _head_mesh(arm)
         mi = int(head["mfb_mesh_index"])
@@ -518,6 +591,7 @@ class MFB_OT_expr_match_joints(_ExprOp):
 
     def execute(self, context):
         arm = _arm(context)
+        _end_game_preview(self, arm)
         dna = _dna(arm)
         head = _head_mesh(arm)
         mi = int(head["mfb_mesh_index"])
@@ -556,6 +630,7 @@ class MFB_OT_expr_apply_skin(_ExprOp):
 
     def execute(self, context):
         arm = _arm(context)
+        _end_game_preview(self, arm)
         dna = _dna(arm)
         names = {n: j for j, n in enumerate(dna.definition.joint_names)}
         total = 0
@@ -716,6 +791,7 @@ class MFB_OT_expr_export_fbx(_ExprOp):
     def execute(self, context):
         st = _st(context)
         arm = _arm(context)
+        _end_game_preview(self, arm)
         path = bpy.path.abspath(st.file_path)
         if not path.lower().endswith(".fbx"):
             self.report({"ERROR"}, "Set File to a .fbx path")
@@ -741,6 +817,11 @@ class MFB_UL_expressions(bpy.types.UIList):
         ic = COLOUR_ICON.get(item.colour, "BLANK1") if item.colour != "NONE" else (
             "LAYER_ACTIVE" if item.marked and st.highlight else ("NODETREE" if item.is_psd else "SHAPEKEY_DATA"))
         row.label(text=item.name, icon=ic)
+        arm = st.armature
+        lod = G.game_lod(arm) if arm is not None else 0
+        reach = _reach(arm, lod) if lod else None
+        if reach is not None and _moves(_reach(arm, 0), item.control) and not _moves(reach, item.control):
+            row.label(text="", icon="HIDE_ON")          # moves the face at LOD 0, nothing at the game LOD
         row.prop(item, "locked", text="", icon="LOCKED" if item.locked else "UNLOCKED", emboss=False)
 
     def filter_items(self, context, data, propname):
@@ -753,6 +834,33 @@ class MFB_UL_expressions(bpy.types.UIList):
                 show = False
             flt.append(self.bitflag_filter_item if show else 0)
         return flt, []
+
+
+_REACH_ROWS = (("Shapes", "SHAPEKEY_DATA", "shapes"), ("Joints", "BONE_DATA", "joints"),
+               ("Wrinkle maps", "TEXTURE", "maps"))
+
+
+def _count(reach: X.LODReach, kind: str, control: int | None) -> int:
+    if control is None:
+        return getattr(reach, f"{kind}_total")
+    per = getattr(reach, kind)
+    return int(per[control]) if control < len(per) else 0
+
+
+def _moves(reach: X.LODReach, control: int) -> bool:
+    return any(_count(reach, kind, control) for _, _, kind in _REACH_ROWS)
+
+
+def _draw_reach(layout, low: X.LODReach, top: X.LODReach, control: int | None = None) -> None:
+    """One line per kind: how many the game LOD keeps of LOD 0's, in red when it keeps none."""
+    col = layout.column(align=True)
+    for label, icon, kind in _REACH_ROWS:
+        at, of = _count(low, kind, control), _count(top, kind, control)
+        if control is not None and not of:
+            continue
+        line = col.row()
+        line.alert = of > 0 and at == 0
+        line.label(text=f"{label}: {at} of {of}", icon=icon)
 
 
 class MFB_UL_bookmarks(bpy.types.UIList):
@@ -782,6 +890,22 @@ class MFB_PT_expression(bpy.types.Panel):
         layout.prop(st, "mode", expand=True)
         if st.status:
             layout.label(text=st.status, icon="INFO")
+        arm = _arm(context)
+        lod = G.game_lod(arm)
+        low = top = None
+        box = layout.box()
+        row = box.row(align=True)
+        row.prop(st, "game_lod")
+        row.operator("mfb.expr_game_lod_preview", text="Preview", icon="HIDE_OFF", depress=G.previewing(arm))
+        if lod:
+            low, top = _reach(arm, lod), _reach(arm, 0)
+            if low is None:
+                box.label(text="Refresh the expressions to see what it keeps", icon="FILE_REFRESH")
+            else:
+                box.label(text=f"LOD {lod} keeps, of LOD 0's:")
+                _draw_reach(box, low, top)
+        if G.previewing(arm) and st.mode in ("NEUTRAL", "SKIN"):
+            box.label(text="End the preview to edit the head: it shows another LOD", icon="ERROR")
         if st.mode == "NEUTRAL":
             layout.label(text="Edit or sculpt the head's Basis, then:")
             col = layout.column(align=True)
@@ -803,16 +927,28 @@ class MFB_PT_expression(bpy.types.Panel):
         row = layout.row(align=True)
         for d, label in (("UP", "Upstream"), ("DOWN", "Downstream"), ("BOTH", "Both")):
             row.operator("mfb.expr_branch", text=label).direction = d
-        if st.expressions:
-            e = st.expressions[st.expr_index]
+        e = st.expressions[st.expr_index] if st.expressions else None
+        if e is not None:
             row = layout.row(align=True)
             row.prop(e, "colour", text="")
             row.operator("mfb.expr_lock", icon="LOCKED")
+            if low is not None:
+                sub = layout.box()
+                own = "its own correction" if e.is_psd else "it"    # Preview Selected adds a corrective's inputs
+                if not _moves(top, e.control):
+                    sub.label(text=f"{e.name}: {own} moves nothing yet")
+                else:
+                    sub.label(text=f"{e.name}, {own}, at LOD {lod}:" if e.is_psd else f"{e.name} at LOD {lod}:")
+                    _draw_reach(sub, low, top, e.control)
+                    if not _moves(low, e.control):
+                        sub.label(text=f"{own.capitalize()} doesn't show in the game", icon="HIDE_ON")
         row = layout.row(align=True)
         row.operator("mfb.expr_preview", icon="HIDE_OFF")
         row.operator("mfb.expr_neutral", icon="LOOP_BACK")
         if st.mode == "EXPRESSION":
             box = layout.box()
+            if e is not None and low is not None and not _count(low, "shapes", e.control):
+                box.label(text=f"A sculpt goes into the shape, which LOD {lod} doesn't use", icon="ERROR")
             row = box.row(align=True)
             row.operator("mfb.expr_sculpt", icon="SCULPTMODE_HLT")
             row.operator("mfb.expr_apply_sculpt", icon="CHECKMARK")
@@ -862,11 +998,12 @@ class MFB_PT_expression_helpers(bpy.types.Panel):
 
 
 CLASSES = (MFB_ExprItem, MFB_Bookmark, MFB_ExprState, MFB_OT_expr_load, MFB_OT_expr_refresh, MFB_OT_expr_preview,
-           MFB_OT_expr_neutral, MFB_OT_expr_sculpt, MFB_OT_expr_apply_sculpt, MFB_OT_expr_previews,
-           MFB_OT_expr_delete_previews, MFB_OT_expr_branch, MFB_OT_expr_lock, MFB_OT_expr_apply_neutral,
-           MFB_OT_expr_match_joints, MFB_OT_expr_copy_joints, MFB_OT_expr_apply_skin, MFB_OT_expr_bookmark,
-           MFB_OT_expr_bookmark_file, MFB_OT_expr_rom, MFB_OT_expr_settings_file, MFB_OT_expr_save_dna,
-           MFB_OT_expr_export_fbx, MFB_UL_expressions, MFB_UL_bookmarks, MFB_PT_expression, MFB_PT_expression_helpers)
+           MFB_OT_expr_neutral, MFB_OT_expr_game_lod_preview, MFB_OT_expr_sculpt, MFB_OT_expr_apply_sculpt,
+           MFB_OT_expr_previews, MFB_OT_expr_delete_previews, MFB_OT_expr_branch, MFB_OT_expr_lock,
+           MFB_OT_expr_apply_neutral, MFB_OT_expr_match_joints, MFB_OT_expr_copy_joints, MFB_OT_expr_apply_skin,
+           MFB_OT_expr_bookmark, MFB_OT_expr_bookmark_file, MFB_OT_expr_rom, MFB_OT_expr_settings_file,
+           MFB_OT_expr_save_dna, MFB_OT_expr_export_fbx, MFB_UL_expressions, MFB_UL_bookmarks, MFB_PT_expression,
+           MFB_PT_expression_helpers)
 
 
 def register():

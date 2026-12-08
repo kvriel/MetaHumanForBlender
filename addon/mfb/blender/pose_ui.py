@@ -21,13 +21,14 @@ from ..core import rbf as R
 from ..core.skeleton import euler_to_matrix
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
-from . import rig
+from . import game_lod, rig
 
 KIND_PROP = {"body": rig.PROP_BODY_DNA, "head": "mfb_head_dna"}
 ORIGINAL_PROP = "mfb_{kind}_dna_original"
 WORKING_PROP = "mfb_{kind}_dna_working"     # armature: the working copy it made, with its .blend file and name
 # (armature, kind) -> (path read, working DNA). Keyed by rig.owner_key, never by name.
 _dna_cache: dict[tuple[int | str, str], tuple[str, object]] = {}
+commits = 0                         # counts commits, for what is worked out from the working DNA
 _clipboard: dict = {}
 
 
@@ -59,6 +60,22 @@ def working_dna(arm, kind):
 def forget_dna(arm, kind) -> None:
     """Drop the working DNA, so the next use reads the armature's DNA file again."""
     _dna_cache.pop((rig.owner_key(arm), kind), None)
+
+
+def has_working_dna(arm, kind) -> bool:
+    """Whether the working DNA is already in memory (reading it takes a moment, too long for drawing a panel)."""
+    return (rig.owner_key(arm), kind) in _dna_cache
+
+
+def _end_game_preview(context, arm, why: str) -> None:
+    """End the Expression Editor's game LOD preview of this armature, and say so in both editors."""
+    if not game_lod.previewing(arm):
+        return
+    game_lod.stop(arm)
+    log(context, "INFO", f"Game LOD preview off: {why}")
+    expr = getattr(context.scene, "mfb_expr", None)
+    if expr is not None and expr.armature == arm:
+        expr.status = "Game LOD preview off"
 
 
 def log(context, level: str, text: str) -> None:
@@ -105,6 +122,8 @@ def commit(context, message: str) -> None:
     """Write the working copy, refresh the live rig and the lists."""
     st = _state(context)
     arm = _arm(context)
+    if st.kind == "head":                   # the preview runs the head's DNA as it was when it started
+        _end_game_preview(context, arm, "the head's DNA changed")
     dna = working_dna(arm, st.kind)
     prop = KIND_PROP[st.kind]
     original_key = ORIGINAL_PROP.format(kind=st.kind)
@@ -116,6 +135,8 @@ def commit(context, message: str) -> None:
     arm[WORKING_PROP.format(kind=st.kind)] = {"path": str(path), **_working_owner(arm)}
     _dna_cache[(rig.owner_key(arm), st.kind)] = (arm[prop], dna)    # what is in memory is what was just written
     rig.forget(arm, st.kind)
+    global commits
+    commits += 1
     refresh_lists(context)
     log(context, "INFO", message)
 
@@ -189,7 +210,10 @@ def _joint_frames(arm, kind):
 
 
 def bone_delta(arm, kind, joint_name) -> np.ndarray:
-    """A pose bone's current transform as a DNA joint delta (cm, degrees, scale-1)."""
+    """A pose bone's current transform as a DNA joint delta (cm, degrees, scale-1). The head's game LOD preview
+    ends first: it holds the bones as that LOD leaves them, not as the character's DNA does."""
+    if kind == "head":
+        _end_game_preview(bpy.context, arm, "head poses are read at full detail")
     rt, frames = _joint_frames(arm, kind)
     _, b, rest_r = frames[joint_name]
     pb = arm.pose.bones[b]
@@ -350,6 +374,8 @@ class MFB_OT_pose_edit(_PoseOp):
         st, arm, dna = self.ctx(context)
         if not st.poses:
             return {"CANCELLED"}
+        if st.kind == "head":                       # poses are stored as the full rig (LOD 0) makes them
+            _end_game_preview(context, arm, "head poses are edited at full detail")
         rig.update_rig(arm, force=True)
         si, pose = st.solver_index, st.poses[st.pose_index]
         k = list(dna.rbf.solvers[si].pose_indices).index(pose.index)
@@ -759,7 +785,8 @@ class MFB_OT_pose_export(_PoseOp):
         out = dna
         if st.selected_only:
             out = _selected_solver_on_original(arm, st, dna)
-        if self.geometry:
+        if self.geometry:                           # the character's own meshes, shown and selected as before it
+            _end_game_preview(context, arm, "the character's own meshes are written")
             n = export_geometry(context, arm, out, selected_only=self.selected_geometry)
             log(context, "INFO", f"Wrote {n} mesh shapes into the DNA")
         write_dna(out, path)
@@ -795,6 +822,8 @@ def export_geometry(context, arm, dna, selected_only=False) -> int:
     full = read_dna(dna.path) if any(m is None for m in dna.meshes) else None
     for obj in arm.children:
         if obj.type != "MESH" or "mfb_mesh_index" not in obj or (selected_only and not obj.select_get()):
+            continue
+        if obj.get(game_lod.PROP_BUILT):                # made for the game LOD preview, not the character's
             continue
         mi = int(obj["mfb_mesh_index"])
         if mi >= len(dna.mesh_raw) or obj.data.name.split(".")[0] != dna.definition.mesh_names[mi]:

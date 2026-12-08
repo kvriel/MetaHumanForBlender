@@ -39,5 +39,7 @@ Run-Suite "Working copy (Blender)" { & $blender -b --factory-startup --python te
 Run-Suite "Centimetres (Blender)" { & $blender -b --factory-startup --python tests\blender_units_test.py -- $tmpl "$out\units" }
 Run-Suite "Metre DNA (Blender)" { & $blender -b --factory-startup --python tests\blender_metre_dna_test.py -- $tmpl "$out\metre_dna" "$arch\SKM_Body.dna" }
 Run-Suite "Face board units (Blender)" { & $blender -b --factory-startup --python tests\blender_faceboard_units_test.py -- $tmpl }
+Run-Suite "LOD reach" { & $py tests\lod_reach_test.py $tmpl }
+Run-Suite "Game LOD preview (Blender)" { & $blender -b --factory-startup --python tests\blender_game_lod_test.py -- $tmpl "$out\game_lod" }
 Run-Suite "Groom Exporter (Blender)" { & $blender -b --factory-startup --python tests\blender_groom_test.py -- "$out\groom" }
 Run-Suite "Unreal export (Blender)" { & $blender -b --factory-startup --python tests\blender_export_test.py -- $arch "$out\ue_export" $tmpl }

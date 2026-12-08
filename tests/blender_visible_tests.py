@@ -36,6 +36,8 @@ SUITES = [
     ("Centimetres", "blender_units_test.py", ["--", TMPL, str(OUT / "units")]),
     ("Metre DNA", "blender_metre_dna_test.py", ["--", TMPL, str(OUT / "metre_dna"), ARCH + r"\SKM_Body.dna"]),
     ("Face board units", "blender_faceboard_units_test.py", ["--", TMPL]),
+    ("LOD reach", "lod_reach_test.py", [TMPL]),
+    ("Game LOD preview", "blender_game_lod_test.py", ["--", TMPL, str(OUT / "game_lod")]),
     ("Groom Exporter", "blender_groom_test.py", ["--", str(OUT / "groom")]),
     ("Export to Unreal", "blender_export_test.py", ["--", ARCH, str(OUT / "ue_export")]),
 ]

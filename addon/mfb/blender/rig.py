@@ -21,6 +21,12 @@ PROP_RIG = "mfb_rig"                # armature: True when RigLogic drives it
 PROP_BOARD_NAME = "mfb_board"       # armature -> face board object name
 PROP_AIM_NAME = "mfb_eye_aim"       # armature -> eye aim control (empty) name
 PROP_LOD = "mfb_rig_lod"
+PROP_LOD_PREVIEW = "mfb_game_lod_preview"   # armature, while the game LOD preview is on: {"lod", ...}
+PROP_PREVIEW_OWNER = "mfb_game_lod_owner"   # the preview's collection and meshes: the armature whose preview it is
+PROP_PREVIEWS = "mfb_game_lod_previews"     # scene: {preview id: armature} of the previews started in it
+PROP_PREVIEW_HIDDEN = "mfb_game_lod_hidden"  # object the preview hid: {"owner", "scene", "layer_ids", "selected"}
+PROP_PREVIEW_MESH = "mfb_game_lod_mesh"     # mesh object (and its mesh) built for the preview only: the preview's id
+PROP_PREVIEW_KEYS = "mfb_game_lod_keys"     # set of shape keys: {id: 1} of the previews that recorded its weights
 PROP_DRIVE = "mfb_drive"            # armature: "BOARD" or "RAW"
 PROP_MAPS = "mfb_wrinkle_maps"      # armature: dict of wrinkle map values (for display)
 PROP_BODY_DNA = "mfb_body_dna"      # armature: body DNA whose RigLogic (correctives, twist) runs live
@@ -99,6 +105,42 @@ def character_space(arm, dna) -> Space:
     return Space.for_dna(dna, assembled_in_metres(arm, dna))
 
 
+def preview_owner(state):
+    """The armature a game LOD preview state names as the one previewing (None if it was deleted), or False when
+    nothing is left to name it. A copy of a previewing armature carries the original's state (Blender points the
+    copy's pointers to itself back at the copy, and at nothing else): the scene the preview started in names the
+    original (a full copy of the scene names the copied armature, whose preview is its own); with that scene
+    deleted, the preview's collection does, and with that deleted too, the marks of the meshes the preview hid."""
+    scene, sid = state.get("scene"), state.get("id")
+    started = scene.get(PROP_PREVIEWS) if scene is not None and sid is not None else None
+    if started is not None and sid in started:
+        return started[sid]
+    coll = state.get("collection")
+    if coll is not None and PROP_PREVIEW_OWNER in coll:
+        return coll[PROP_PREVIEW_OWNER]
+    marks = [mark for o in (state.get("hidden") or {}).values()
+             if o is not None and (mark := o.get(PROP_PREVIEW_HIDDEN))]
+    return marks[0].get("owner") if marks else False
+
+
+def preview_state(arm):
+    """The game LOD preview state of this armature, or None: its own, or one nothing names an armature for any more
+    (each armature carrying it then previews on its own, and gives back its own copy of what the preview changed)."""
+    state = arm.get(PROP_LOD_PREVIEW)
+    if not state:
+        return None
+    owner = preview_owner(state)
+    return state if owner is False or owner == arm else None
+
+
+def rig_lod(arm, kind: str) -> int:
+    """The LOD RigLogic evaluates: the rig's LOD, or for the face the game LOD while that is previewed."""
+    preview = preview_state(arm)
+    if kind == "head" and preview:
+        return int(preview["lod"])
+    return int(arm.get(PROP_LOD, 0))
+
+
 def raw_attr_name(raw_name: str) -> str:
     """'CTRL_expressions.browDownL' -> 'browDownL' (the name Unreal reads as a curve).
 
@@ -122,7 +164,7 @@ class _Runtime:
         self.path = dna_path(arm, kind)
         dna = read_dna(self.path, geometry=False)
         self.dna = dna
-        self.lod = int(arm.get(PROP_LOD, 0))
+        self.lod = rig_lod(arm, kind)
         self.rig = RigLogic(dna, self.lod)
         self.owner = _identity(arm)
         self.recorded = (arm.get(PROP_METRES), arm.get(PROP_UNITS))
@@ -138,12 +180,7 @@ class _Runtime:
         rest_r = euler_to_matrix(d.neutral_rotations, degrees=dna.descriptor.rotation_unit == "degrees")
         self.rest_rt = np.transpose(rest_r[self.joint_idx], (0, 2, 1)).astype(np.float32)
         self.to_radians = np.float32(np.pi / 180 if self.rig.degrees else 1.0)
-        driven = self.rig.driven_joints()
-        name_index = {n: j for j, n in enumerate(names)}
-        for joint, _ in self.rig.quat_inputs:           # never overwrite a driver joint
-            if joint in name_index:
-                driven[name_index[joint]] = False
-        self.driven = driven[self.joint_idx]
+        self.driven = _driven(self.rig, names)[self.joint_idx]
         # bones whose rotation feeds RigLogic as a quaternion (RBF and twist/swing drivers)
         self.quat_bones = [bone_index.get(joint, -1) for joint, _ in self.rig.quat_inputs]
         self.solver_names = [s.name for s in self.rig.rbf.solvers]
@@ -155,6 +192,7 @@ class _Runtime:
         self.eye_gui = [(gui.get(x, -1), gui.get(y, -1)) for x, y in EYE_GUI]
         self.last_key: bytes | None = None
         self.mesh_keys: dict[str, np.ndarray] = {}
+        self.named = None                   # the game LOD preview this runtime has named its written bones for
 
     def key_map(self, mesh_obj) -> np.ndarray:
         cached = self.mesh_keys.get(mesh_obj.name)
@@ -169,8 +207,118 @@ class _Runtime:
         return cached
 
 
-_runtimes: dict[tuple[int | str, str], _Runtime] = {}
+def _driven(rl: RigLogic, names: list[str]) -> np.ndarray:
+    """Joints RigLogic writes, except driver joints (their rotation is its input): never overwritten."""
+    driven = rl.driven_joints()
+    name_index = {n: j for j, n in enumerate(names)}
+    for joint, _ in rl.quat_inputs:
+        if joint in name_index:
+            driven[name_index[joint]] = False
+    return driven
+
+
+_runtimes: dict[str, _Runtime] = {}
 _busy = False
+
+
+def driven_bones(rt: _Runtime) -> set[int]:
+    """Pose bone indices the runtime's RigLogic writes."""
+    return set(rt.bone_idx[rt.driven].tolist())
+
+
+def _other_bones(arm, kind: str) -> set[int]:
+    """Bones the armature's other rig drives (body for the face, face for the body, on a combined skeleton)."""
+    other = cached_runtime(arm, "body" if kind == "head" else "head")
+    return driven_bones(other) if other is not None else set()
+
+
+def pose_transforms(pb) -> list[float]:
+    """The channels the rigs write: location, Euler rotation and scale (never the quaternion)."""
+    return [*pb.location, *pb.rotation_euler, *pb.scale]
+
+
+def set_pose_transforms(pb, values) -> None:
+    v = list(values)
+    pb.location, pb.rotation_euler, pb.scale = v[0:3], v[3:6], v[6:9]
+
+
+def face_meshes(arm) -> list:
+    """Meshes the face rig gives shape weights and wrinkle values: the head's, but those the game LOD preview has
+    hidden, which keep theirs for when they're back."""
+    state = preview_state(arm)
+    hidden = {o for o in (state.get("hidden") or {}).values() if o is not None} if state else set()
+    return [o for o in arm.children if o.type == "MESH" and o.get("mfb_role") != "body" and o not in hidden]
+
+
+def map_values(holder, attrs) -> dict:
+    """The values an object or bone has for the given properties, and those it doesn't have."""
+    attrs = list(attrs)
+    return {"values": {a: holder[a] for a in attrs if a in holder and isinstance(holder[a], (int, float, str))},
+            "absent": [a for a in attrs if a not in holder]}
+
+
+def set_map_values(holder, saved: dict) -> None:
+    for a, v in saved["values"].items():
+        holder[a] = v
+    for a in saved["absent"]:
+        if a in holder:
+            del holder[a]
+
+
+def _record_meshes(preview, meshes, rt) -> None:
+    """Record what the preview's rig is about to change on meshes it hasn't written yet, for game_lod.stop: the shape
+    weights of each set of shape keys, by key name, with the mesh datablock it belongs to (linked copies share it),
+    and the wrinkle values of each object. A set is marked with the id of each preview that recorded it, so a set
+    made anew (on the same mesh, during the preview or after) is recorded, or left alone, as a set of its own.
+    Meshes built for the preview (objects and datablocks) go away with it, or become the user's."""
+    sid = preview.get("id", "")
+    built = {o for o in (preview.get("built") or {}).values() if o is not None}
+    for kind in ("keys", "maps"):
+        if kind not in preview:
+            preview[kind] = {}
+    keys, maps = preview["keys"], preview["maps"]
+    have = {e.get("mesh") for e in keys.values()}
+    wrinkled = {e.get("object") for e in maps.values()}
+    for o in meshes:
+        me = o.data
+        key = me.shape_keys
+        marks = key.get(PROP_PREVIEW_KEYS, {}) if key is not None else {}
+        if key is not None and me.get(PROP_PREVIEW_MESH) != sid and (me not in have or sid not in marks):
+            # a copy of a mesh (Shift+D) made during the preview has a copy of its keys, and their mark naming the
+            # weights recorded: it gets these back too
+            copied = keys.get(marks[sid]) if sid in marks and isinstance(marks[sid], str) else None
+            n = str(len(keys))
+            keys[n] = {"mesh": me, "values": copied["values"].to_dict() if copied is not None
+                       else {k.name: k.value for k in key.key_blocks}}
+            if PROP_PREVIEW_KEYS not in key:
+                key[PROP_PREVIEW_KEYS] = {}
+            key[PROP_PREVIEW_KEYS][sid] = n
+            have.add(me)
+        if o.get("mfb_wrinkles") and o not in wrinkled and o not in built:
+            maps[str(len(maps))] = {"object": o, **map_values(o, (f"wm_{a}" for a in rt.map_attrs))}
+            wrinkled.add(o)
+
+
+def face_maps(arm, rt) -> dict:
+    """The wrinkle map values the face rig leaves on the face root (and which it hasn't) and on the armature."""
+    root, maps = _face_root(arm), arm.get(PROP_MAPS)
+    return {"root": map_values(root, rt.map_attrs) if root is not None else {"values": {}, "absent": []},
+            "maps": maps.to_dict() if maps else {}}
+
+
+def set_face_maps(arm, saved: dict) -> None:
+    root = _face_root(arm)
+    if root is not None:
+        set_map_values(root, saved["root"])
+    if saved["maps"]:
+        arm[PROP_MAPS] = saved["maps"]
+    elif PROP_MAPS in arm:
+        del arm[PROP_MAPS]
+
+
+def cached_runtime(arm, kind: str = "head") -> _Runtime | None:
+    """The runtime last used for this rig, if any, without building one."""
+    return _runtimes.get((owner_key(arm), kind))
 
 
 def runtime(arm, kind: str = "head") -> _Runtime:
@@ -180,7 +328,7 @@ def runtime(arm, kind: str = "head") -> _Runtime:
     stale = rt is not None and (rt.owner != _identity(arm)
                                 or (arm.get(PROP_METRES), arm.get(PROP_UNITS)) != rt.recorded)
     if (rt is None or stale or rt.path != dna_path(arm, kind) or rt.bone_count != len(arm.pose.bones)
-            or rt.lod != int(arm.get(PROP_LOD, 0))):
+            or rt.lod != rig_lod(arm, kind)):
         rt = _runtimes[key] = _Runtime(arm, kind)
     muted = set(arm.get(PROP_MUTED, []))
     rt.rig.muted_solvers = {i for i, n in enumerate(rt.solver_names) if n in muted}
@@ -272,9 +420,27 @@ def aim_points(arm) -> dict | None:
 
 
 def _write_outputs(arm, rt: _Runtime, res, write_raw: bool) -> None:
+    pbs = arm.pose.bones
+    preview = preview_state(arm) if rt.kind == "head" else None
+    if preview is not None and not preview.get("wrote") and rt.lod == int(preview["lod"]):
+        # the game LOD preview's first write. Bones RigLogic drives at LOD 0 (which has every LOD's joints) or at
+        # the character's own LOD, and not at the game LOD, go to rest as in the game, but bones the body rig
+        # drives; what it changes is kept for game_lod.stop to give back (for meshes, see _record_meshes).
+        before = set()
+        for lod in {0, int(arm.get(PROP_LOD, 0))} - {rt.lod}:
+            driven = _driven(RigLogic(rt.dna, lod), rt.dna.definition.joint_names)
+            before |= set(rt.bone_idx[driven[rt.joint_idx]].tolist())
+        released = sorted(before - driven_bones(rt) - _other_bones(arm, rt.kind))
+        preview["pose"] = {pbs[i].name: pose_transforms(pbs[i]) for i in sorted(driven_bones(rt) | set(released))}
+        preview["released"] = [pbs[i].name for i in released]
+        preview["face_maps"] = face_maps(arm, rt)
+        preview["wrote"] = True
+        for i in released:
+            pbs[i].location = (0.0, 0.0, 0.0)
+            pbs[i].rotation_euler = (0.0, 0.0, 0.0)
+            pbs[i].scale = (1.0, 1.0, 1.0)
     n = rt.bone_count
     loc = np.zeros(n * 3, np.float32); rot = np.zeros(n * 3, np.float32); scl = np.zeros(n * 3, np.float32)
-    pbs = arm.pose.bones
     pbs.foreach_get("location", loc); pbs.foreach_get("rotation_euler", rot); pbs.foreach_get("scale", scl)
     loc = loc.reshape(n, 3); rot = rot.reshape(n, 3); scl = scl.reshape(n, 3)
     dl = res.joint_deltas[rt.joint_idx]
@@ -284,14 +450,36 @@ def _write_outputs(arm, rt: _Runtime, res, write_raw: bool) -> None:
     scl[b] = 1.0 + dl[drv, 6:9]
     pbs.foreach_set("location", loc.ravel()); pbs.foreach_set("rotation_euler", rot.ravel())
     pbs.foreach_set("scale", scl.ravel())
+    if preview is not None and rt.lod == int(preview["lod"]):
+        # what the preview's rig leaves, saved with the file: game_lod.stop gives back no bone posed since
+        if rt.named != preview.get("id") or len(preview.get("out_bones", ())) != len(b):
+            preview["out_bones"] = [pbs[int(i)].name for i in b]
+            rt.named = preview.get("id")
+        preview["out"] = np.concatenate([loc[b], rot[b], scl[b]], axis=1).ravel().tolist()
     if rt.kind == "body":
         arm.update_tag()
         return
 
     maps = {short: float(v) for short, v in zip(rt.map_short, res.animated_maps)}
-    for obj in arm.children:
-        if obj.type != "MESH" or obj.get("mfb_role") == "body":
-            continue
+    meshes = face_meshes(arm)
+    if preview is not None and rt.lod == int(preview["lod"]):
+        _record_meshes(preview, meshes, rt)
+    write_meshes(rt, res, meshes)
+
+    root = _face_root(arm)
+    if root is not None:
+        if write_raw:
+            for attr, v in zip(rt.raw_attrs, res.controls[:rt.rig.raw_count]):
+                root[attr] = float(v)
+        for attr, v in zip(rt.map_attrs, res.animated_maps):
+            root[attr] = float(v)
+    arm[PROP_MAPS] = maps
+    arm.update_tag()
+
+
+def write_meshes(rt: _Runtime, res, meshes) -> None:
+    """Give meshes the shape weights and wrinkle values of a face rig's result."""
+    for obj in meshes:
         if obj.data.shape_keys:
             kmap = rt.key_map(obj)
             values = np.zeros(len(kmap), np.float32)
@@ -303,16 +491,6 @@ def _write_outputs(arm, rt: _Runtime, res, write_raw: bool) -> None:
             for attr, v in zip(rt.map_attrs, res.animated_maps):
                 obj[f"wm_{attr}"] = float(v)
             obj.update_tag()
-
-    root = _face_root(arm)
-    if root is not None:
-        if write_raw:
-            for attr, v in zip(rt.raw_attrs, res.controls[:rt.rig.raw_count]):
-                root[attr] = float(v)
-        for attr, v in zip(rt.map_attrs, res.animated_maps):
-            root[attr] = float(v)
-    arm[PROP_MAPS] = maps
-    arm.update_tag()
 
 
 def _mute_key(rt: _Runtime) -> bytes:
@@ -369,6 +547,21 @@ class RigUpdateError(Exception):
     def __init__(self, errors: list[tuple[str, Exception]]):
         super().__init__("; ".join(f"{kind} rig: {exc}" for kind, exc in errors))
         self.errors = errors
+
+
+def face_result(arm):
+    """What this armature's face rig gives now, written nowhere: (runtime, result), or None when it doesn't run (no
+    head DNA, held by the Pose Editor, no face board in Face Board mode)."""
+    if not arm.get("mfb_head_dna") or arm.get(PROP_EDITING) == "head":
+        return None
+    rt = runtime(arm, "head")
+    quats = read_quats(arm, rt)
+    if arm.get(PROP_DRIVE, "BOARD") == "RAW":
+        return rt, rt.rig.evaluate_raw(read_raw(arm, rt), quats)
+    board = bpy.data.objects.get(arm.get(PROP_BOARD_NAME, ""))
+    if board is None:
+        return None
+    return rt, rt.rig.evaluate_gui(_eye_aim_gui(arm, rt, faceboard.read_gui(board)), quats)
 
 
 def update_rig(arm: bpy.types.Object, force: bool = False) -> bool:
@@ -701,25 +894,48 @@ def key_face_board(arm, frame: int | None = None) -> int:
     return count
 
 
+def _hold_edits() -> None:
+    """Before a reopened file's first evaluation: bones of a running game LOD preview posed by hand since its last
+    write (saved with the file) are recorded (state["held"]), so that game_lod.stop gives them that pose back, as it
+    would have had the preview ended before saving."""
+    for arm in bpy.data.objects:
+        state = preview_state(arm) if arm.type == "ARMATURE" else None
+        if state is None:
+            continue
+        names = list(state.get("out_bones", []))
+        out = np.asarray(state.get("out", []), np.float32)
+        if not names or out.size != 9 * len(names):
+            continue
+        held = state["held"].to_dict() if "held" in state else {}
+        for name, was in zip(names, out.reshape(-1, 9)):
+            pb = arm.pose.bones.get(name)
+            if pb is not None and np.abs(np.float32(pose_transforms(pb)) - was).max() > 1e-6:
+                held[name] = pose_transforms(pb)
+        if held:
+            state["held"] = held
+
+
 @bpy.app.handlers.persistent
 def _on_load(*_args) -> None:
     """A newly opened file has new objects: drop cached rigs, then evaluate once."""
     clear_cache()
+    _hold_edits()
     _on_update()
 
 
+_HANDLERS = (("depsgraph_update_post", _on_update), ("frame_change_post", _on_update), ("load_post", _on_load))
+
+
 def register() -> None:
-    for handlers in (bpy.app.handlers.depsgraph_update_post, bpy.app.handlers.frame_change_post):
-        if _on_update not in handlers:
-            handlers.append(_on_update)
-    if _on_load not in bpy.app.handlers.load_post:
-        bpy.app.handlers.load_post.append(_on_load)
+    for name, fn in _HANDLERS:
+        handlers = getattr(bpy.app.handlers, name)
+        if fn not in handlers:
+            handlers.append(fn)
 
 
 def unregister() -> None:
-    for handlers in (bpy.app.handlers.depsgraph_update_post, bpy.app.handlers.frame_change_post):
-        if _on_update in handlers:
-            handlers.remove(_on_update)
-    if _on_load in bpy.app.handlers.load_post:
-        bpy.app.handlers.load_post.remove(_on_load)
+    for name, fn in _HANDLERS:
+        handlers = getattr(bpy.app.handlers, name)
+        if fn in handlers:
+            handlers.remove(fn)
     clear_cache()

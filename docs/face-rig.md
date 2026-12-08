@@ -87,7 +87,8 @@ Rendered view).
 - **Reset Face:** returns every board knob to neutral, except the switches. It doesn't change the
   raw attributes.
 - **Key Face:** sets a keyframe on every face control at the current frame: the board knobs and
-  the eye aim, or the raw attributes in Raw Attributes mode.
+  the eye aim, or the raw attributes in Raw Attributes mode. In Raw Attributes mode it first ends
+  a game LOD preview of the Expression Editor, so the wrinkle values it keys are your character's.
 
 ## If something doesn't work
 

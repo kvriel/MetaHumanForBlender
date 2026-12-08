@@ -11,7 +11,7 @@ from bpy.props import (BoolProperty, BoolVectorProperty, CollectionProperty, Enu
 
 from ..dna.reader import DNAError, read_dna
 from . import assemble as asm
-from . import faceboard, rig
+from . import faceboard, game_lod, rig
 from .menu import _prefs
 
 LOD_COUNT = 8
@@ -275,6 +275,9 @@ class MFB_OT_key_face(bpy.types.Operator):
         for obj in bpy.data.objects:
             if obj.type == "ARMATURE" and obj.get(rig.PROP_RIG):
                 if obj.get(rig.PROP_DRIVE, "BOARD") == "RAW":
+                    if game_lod.previewing(obj):    # the face root's wrinkle values are the game LOD's meanwhile
+                        game_lod.stop(obj)
+                        self.report({"INFO"}, f"Game LOD preview of {obj.name} off: keys are for its own LOD")
                     count += rig.key_face_root(obj)
                 else:
                     count += rig.key_face_board(obj)
@@ -409,6 +412,9 @@ class MFB_PT_face(bpy.types.Panel):
             row = box.row()
             row.label(text=arm.name, icon="ARMATURE_DATA")
             row.prop(arm, '["mfb_rig_lod"]', text="LOD")
+            if game_lod.previewing(arm):
+                box.label(text=f"Face shown at game LOD {game_lod.preview_lod(arm)} (Expression Editor)",
+                          icon="HIDE_OFF")
             mode = arm.get(rig.PROP_DRIVE, "BOARD")
             row = box.row(align=True)
             for value, label in (("BOARD", "Face Board"), ("RAW", "Raw Attributes")):
