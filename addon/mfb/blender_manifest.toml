@@ -12,4 +12,3 @@ tags = ["Rigging", "Animation", "Import-Export"]
 
 [permissions]
 files = "Read DNA files and textures, write exported files"
-network = "Check for Updates looks up the latest release on GitHub"

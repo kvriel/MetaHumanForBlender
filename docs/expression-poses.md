@@ -6,7 +6,7 @@ The **Expression Poses** tab of the Expression Editor changes how an expression 
 how far the brows lift, how the lips purse, how the cheeks fold in a smile.
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Expression Editor**, or use the **MetaHuman** menu in the top bar → **Expression Editor**.
+**Expression Editor**.
 Save your .blend file first: your changes go into a working copy of the DNA next to it.
 
 The Expression Editor has four tabs; the others have their own pages:

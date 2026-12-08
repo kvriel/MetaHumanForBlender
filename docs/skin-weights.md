@@ -7,7 +7,7 @@ the DNA. Skin weights decide how much each face joint moves each vertex, so they
 jaw, lips, cheeks and brows deform.
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Expression Editor**, or use the **MetaHuman** menu in the top bar → **Expression Editor**.
+**Expression Editor**.
 Save your .blend file first: your changes go into a working copy of the DNA next to it.
 
 ![The Expression Editor on its Skin Weights tab with numbered steps: 1 the rig picker, 2 the tabs, 3 the mode menu set to Weight Paint, 6 Apply Skin Weights; the head shows the weights of the left lip corner joint](images/howto/steps/expr_skin.jpg)
