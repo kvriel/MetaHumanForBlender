@@ -41,8 +41,8 @@ buttons switch the face to Raw Attributes, so the board doesn't drive the face u
 - Move vertices, but don't add or delete them: the DNA keeps a fixed vertex count for every mesh.
 - If you reshaped with **Match Joints** off, run [Joints Matching](joints-matching.md) once
   afterwards.
-- The change goes into the working copy of the DNA next to your .blend file (`<name>_edit.dna`),
-  which the live rig reads. **Save MetaHuman DNA** (under *Bookmarks, Animation and Files*) writes
+- The change goes into the working copy of the DNA next to your .blend file (`<name>_edit.dna`,
+  numbered if that name is taken), which the live rig reads. **Save MetaHuman DNA** (under *Bookmarks, Animation and Files*) writes
   it to a DNA file of your own, and [Export to Unreal](export-to-unreal.md) takes it to Unreal.
 
 ## If something doesn't work

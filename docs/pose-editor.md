@@ -58,8 +58,8 @@ use the **Twist Axis** from the solver settings.
   mesh shapes, and **Selected Solver Only** exports just the selected solver's edits.
 - **Upgrade DNA File** converts an older DNA file to version 2.5 (`<name>_v25.dna`).
 
-Your edits go into a working copy next to the .blend file (`<name>_edit.dna`). The live rig reads
-that copy, so you see the effect straight away.
+Your edits go into a working copy next to the .blend file (`<name>_edit.dna`, numbered if that name
+is taken). The live rig reads that copy, so you see the effect straight away.
 
 ## If something doesn't work
 

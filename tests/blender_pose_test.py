@@ -88,8 +88,10 @@ try:
     after = arm.pose.bones[joint].location
     check("updated pose reproduces the edit through RigLogic", abs((after - before).z - 0.01) < 1e-4,
           f"{joint} z moved {(after - before).z * 100:.2f} cm")
-    check("working copy written next to the .blend", arm[rig.PROP_BODY_DNA].endswith("_edit.dna")
-          and Path(arm[rig.PROP_BODY_DNA]).exists())
+    working = Path(arm[rig.PROP_BODY_DNA])     # <name>_edit.dna, or <name>_edit_<n>.dna if that name is taken
+    check("working copy written next to the .blend", working.parent.resolve() == out.resolve()
+          and (working.stem.endswith("_edit") or working.stem.rpartition("_edit_")[2].isdigit())
+          and working.exists(), working.name)
 
     # --- new solver + pose
     reset_pose()

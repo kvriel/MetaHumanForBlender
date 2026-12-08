@@ -41,7 +41,8 @@ Vertex groups that aren't named after a joint are ignored. Body meshes are never
 
 - [Joints Matching](joints-matching.md) uses the skin weights. After a big change to the weights
   on a reshaped face, run it so the joints fit the face.
-- The weights go into the working copy of the DNA next to your .blend file (`<name>_edit.dna`).
+- The weights go into the working copy of the DNA next to your .blend file (`<name>_edit.dna`,
+  numbered if that name is taken).
   **Save MetaHuman DNA** (under *Bookmarks, Animation and Files*) writes them to a DNA file of your
   own.
 
