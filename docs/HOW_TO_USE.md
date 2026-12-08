@@ -53,20 +53,20 @@ the copy gets a number (`<name>_edit_2.dna`).
 3. With an installer: run it, tick the Blender versions to install into, and restart Blender if it
    was open.
 
+To update, download the new version from the same page and install it the same way. Once the
+add-on is listed on Blender's extensions platform, a copy installed from **Get Extensions**
+updates there too.
+
 ## Where the tools are
 
 - **Sidebar:** in the 3D Viewport press <kbd>N</kbd> and open the **MetaHuman** tab. It has a
   panel for each tool: Character Assembler, Face Rig, Pose Editor, Expression Editor, Export to
   Unreal and Groom Exporter. Click a panel's title to expand it.
-- **Top-bar menu:** the **MetaHuman** menu opens the Character Assembler, Expression Editor, Pose
-  Editor and Groom Exporter as floating panels. **Face Rig** and **Export to Unreal** are in the
-  sidebar only. The menu also has the built-in guide (**Documentation**), the add-on's licence,
-  **Check for Updates** and **About**.
 - **Preferences:** **Edit → Preferences → Add-ons → MetaHuman for Blender** holds the
-  MetaHumans directory and environment checks that show whether
-  Blender and numpy are suitable.
+  MetaHumans directory, the version and environment checks that show whether Blender and numpy
+  are suitable, **Copy Details**, the built-in guide (**Documentation**) and the add-on's licence.
 
-![The MetaHuman menu open in the 3D Viewport: Character Assembler, Expression Editor, Pose Editor, Groom Exporter, Documentation, View Licence, Check for Updates and About](images/howto/menu.jpg)
+![The add-on preferences: MetaHumans Directory, the version and environment checks, Copy Details, Documentation and Licence](images/howto/preferences.jpg)
 
 ## Not included
 
@@ -77,6 +77,7 @@ the copy gets a number (`<name>_edit_2.dna`).
 
 ## Getting help
 
-**MetaHuman → About** shows your version and environment checks. **Copy Details** copies them to
+**Edit → Preferences → Add-ons → MetaHuman for Blender** shows your version and environment
+checks. **Copy Details** copies them to
 the clipboard, ready to paste into a bug report on the
 [issues page](https://github.com/kvriel/MetaHumanForBlender/issues).

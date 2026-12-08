@@ -288,16 +288,24 @@ def _popup(kind: str, name: str) -> None:
             bpy.ops.wm.call_panel(name=name, keep_open=True)
 
 
-def s_menu():
-    check("top-bar MetaHuman menu registered", hasattr(bpy.types, "MFB_MT_main"))
-    check("all tool panels registered", all(hasattr(bpy.types, p) for p in
-          ("MFB_PT_assembler", "MFB_PT_expression", "MFB_PT_pose", "MFB_PT_groom", "MFB_PT_export")))
-    _popup("menu", "MFB_MT_main")
-    return 1.0
+def s_help():
+    panels = [getattr(bpy.types, p, None) for p in ("MFB_PT_assembler", "MFB_PT_face", "MFB_PT_expression",
+                                                    "MFB_PT_pose", "MFB_PT_groom", "MFB_PT_export")]
+    check("all six tool panels are in the 3D Viewport sidebar, tab MetaHuman",
+          all(p is not None and (p.bl_space_type, p.bl_region_type, p.bl_category) == ("VIEW_3D", "UI", "MetaHuman")
+              for p in panels))
+    check("no top-bar menu, Open Tool or Check for Updates (extension review, #23)",
+          not hasattr(bpy.types, "MFB_MT_main")
+          and not {"open_tool", "check_updates", "about"} & set(dir(bpy.ops.mfb)))
+    r = bpy.ops.mfb.copy_about()
+    text = bpy.context.window_manager.clipboard
+    check("Copy Details copies the version and four environment checks",
+          r == {"FINISHED"} and text.startswith("MetaHuman for Blender ") and len(text.splitlines()) == 5
+          and "conflict" not in text.lower(), text.replace("\n", " | "))
+    return 0.3
 
 
-def s_menu_shot():
-    shot("menu")
+def s_pose_setup():
     rig, arm, board = rig_parts()
     sc = bpy.context.scene
     sc.mfb_pose.armature, sc.mfb_pose.kind = arm, "body"
@@ -336,7 +344,7 @@ def s_groom_shot():
 
 STEPS = [s_start, s_empty_panel, s_load_folder, s_filled_panel, s_assemble, s_body_shot, s_face_shot,
          s_after_drag, s_eye_aim, s_eye_check, s_keys, s_keys_check, s_raw_mode, s_raw_check, s_save,
-         s_after_reopen, s_reopen_check, s_after_reopen_shot, s_menu, s_menu_shot, s_pose_shot, s_expr_shot,
+         s_after_reopen, s_reopen_check, s_after_reopen_shot, s_help, s_pose_setup, s_pose_shot, s_expr_shot,
          s_groom_shot]
 idx = [0]
 

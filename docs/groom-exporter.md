@@ -5,7 +5,7 @@
 The Groom Exporter writes Blender hair to Alembic files that Unreal imports as grooms.
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Groom Exporter**, or use the **MetaHuman** menu in the top bar → **Groom Exporter**.
+**Groom Exporter**.
 
 The hair must be **Curves** objects, Blender's hair type (**Add → Curves**, then the hair tools).
 Old particle-system hair and other curve types aren't listed: convert them to Curves first.

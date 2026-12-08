@@ -142,7 +142,6 @@ done
 
 echo
 if [ "$MODE" = "install" ]; then
-    echo "Open Blender, press N in the 3D Viewport and choose the MetaHuman tab,"
-    echo "or use the MetaHuman menu in the top bar."
+    echo "Open Blender, press N in the 3D Viewport and choose the MetaHuman tab."
 fi
 finish $failed

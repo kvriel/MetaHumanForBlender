@@ -22,7 +22,7 @@ exactly what you get in Unreal.
 - 🔁 **A true round trip.** Take a character from Unreal to Blender and back without losing a
   thing. Your edits land in Unreal exactly as you made them.
 - 🛠️ **The whole MetaHuman toolset, in one add-on.** Assemble characters, edit expressions, tune
-  body poses and export hair, all from one MetaHuman menu.
+  body poses and export hair, all from one MetaHuman tab in the sidebar.
 - 🎨 **Work the Blender way.** Sculpt, paint weights, keyframe and render with the tools you
   already know.
 - ⚡ **Install and go.** One installer for Windows or macOS. Nothing else to download, no extra
@@ -117,8 +117,7 @@ there exactly as it did in Blender.
    - **Any platform:** drag `MetaHuman-for-Blender-<version>.zip` into Blender.
 2. **Export your MetaHumans** from MetaHuman Creator with *Export to DCC* (Unreal Engine 5.6 or
    newer).
-3. **Open Blender**, press **N** and pick the **MetaHuman** tab, or use the **MetaHuman** menu in
-   the top bar.
+3. **Open Blender**, press **N** and pick the **MetaHuman** tab.
 
 You need Blender 4.2 or newer. The [how-to guide](docs/HOW_TO_USE.md) walks you through every tool,
 step by step.

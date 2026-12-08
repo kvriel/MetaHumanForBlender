@@ -5,8 +5,7 @@ Install
 2. Double-click "Install MetaHuman for Blender.command".
 3. A Terminal window lists the Blender versions on this Mac (4.2 or newer is needed).
    Press Return to install into all of them, or type the numbers of the ones you want.
-4. Open Blender, press N in the 3D Viewport and choose the MetaHuman tab, or use the
-   MetaHuman menu in the top bar.
+4. Open Blender, press N in the 3D Viewport and choose the MetaHuman tab.
 
 Uninstall
 Double-click "Uninstall MetaHuman for Blender.command" and pick the Blender versions.
