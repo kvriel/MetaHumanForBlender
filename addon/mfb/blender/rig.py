@@ -166,6 +166,7 @@ class _Runtime:
         self.dna = dna
         self.lod = rig_lod(arm, kind)
         self.previewed = kind == "head" and preview_state(arm) is not None     # built for a game LOD preview
+        self.written = None                 # (bone indices, location/rotation/scale rows) the rig last wrote
         self.rig = RigLogic(dna, self.lod)
         self.owner = _identity(arm)
         self.recorded = (arm.get(PROP_METRES), arm.get(PROP_UNITS))
@@ -342,13 +343,18 @@ def runtime(arm, kind: str = "head") -> _Runtime:
 
 def _release_bones(arm, old: _Runtime, new: _Runtime) -> None:
     """The rig's LOD changed (Face Rig LOD): bones RigLogic drove at the old LOD and doesn't at the new one go to
-    rest, as in the game, instead of keeping the old LOD's last pose. Only RigLogic wrote them, so nothing posed by
-    hand is lost. Bones the armature's other rig drives (body or face, on a combined skeleton) stay as they are.
-    The game LOD preview handles its own LOD switch (and gives the bones back when it ends), so this leaves it be."""
-    if old.previewed or new.previewed:
+    rest, as in the game, instead of keeping the old LOD's last pose. Only a bone still as the old LOD last left it
+    goes: one posed by hand since (while the rig didn't run, say) keeps that pose. Bones the armature's other rig
+    drives (body or face, on a combined skeleton) stay as they are. The game LOD preview handles its own LOD switch
+    (and gives the bones back when it ends), so this leaves it be."""
+    if old.previewed or new.previewed or old.written is None:
         return
     pbs = arm.pose.bones
+    written = dict(zip(old.written[0].tolist(), old.written[1]))
     for i in sorted(driven_bones(old) - driven_bones(new) - _other_bones(arm, new.kind)):
+        was = written.get(i)
+        if was is None or np.abs(np.float32(pose_transforms(pbs[i])) - was).max() > 1e-6:
+            continue
         pbs[i].location = (0.0, 0.0, 0.0)
         pbs[i].rotation_euler = (0.0, 0.0, 0.0)
         pbs[i].scale = (1.0, 1.0, 1.0)
@@ -469,6 +475,7 @@ def _write_outputs(arm, rt: _Runtime, res, write_raw: bool) -> None:
     scl[b] = 1.0 + dl[drv, 6:9]
     pbs.foreach_set("location", loc.ravel()); pbs.foreach_set("rotation_euler", rot.ravel())
     pbs.foreach_set("scale", scl.ravel())
+    rt.written = (b.copy(), np.concatenate([loc[b], rot[b], scl[b]], axis=1))
     if preview is not None and rt.lod == int(preview["lod"]):
         # what the preview's rig leaves, saved with the file: game_lod.stop gives back no bone posed since
         if rt.named != preview.get("id") or len(preview.get("out_bones", ())) != len(b):
