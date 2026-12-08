@@ -56,6 +56,7 @@ Run-Suite "Sculpt owner (Blender)" { & $blender -b --factory-startup --python te
 Run-Suite "Apply from mesh (Blender)" { & $blender -b --factory-startup --python tests\blender_apply_mesh_test.py -- $tmpl "$out\apply_mesh" }
 Run-Suite "Normals" { & $py tests\normals_core_test.py $tmpl }
 Run-Suite "Head normals (Blender)" { & $blender -b --factory-startup --python tests\blender_normals_test.py -- $tmpl "$out\normals" "$arch\SKM_Body.dna" }
+Run-Suite "Neck seam (Blender)" { & $blender -b --factory-startup --python tests\blender_neck_seam_test.py -- "$arch\SKM_Face.dna" "$arch\SKM_Body.dna" "$out\neck_seam" }
 Run-Suite "Working DNA (Blender)" { & $blender -b --factory-startup --python tests\blender_working_dna_test.py -- "$arch\SKM_Face.dna" $tmpl "$out\working_dna" }
 Run-Suite "Working copy (Blender)" { & $blender -b --factory-startup --python tests\blender_working_copy_test.py -- "$arch\SKM_Face.dna" $tmpl "$out\working_copy" }
 Run-Suite "Centimetres (Blender)" { & $blender -b --factory-startup --python tests\blender_units_test.py -- $tmpl "$out\units" }
