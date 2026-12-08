@@ -2,6 +2,7 @@
 blender -b --factory-startup --python tests/blender_export_test.py -- <folder> <out> [template head .dna with blend shapes]
 """
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -38,20 +39,53 @@ try:
     jaw = board.pose.bones["CTRL_C_jaw"]
     sc.frame_set(1); jaw.location.y = 0; jaw.keyframe_insert("location", index=1, frame=1)
     sc.frame_set(10); jaw.location.y = board["mfb_board_unit"]; jaw.keyframe_insert("location", index=1, frame=10)
-    r = bpy.ops.mfb.export_unreal(directory=str(out), armature=arm.name)
-    files = sorted(p.name for p in out.iterdir() if p.suffix in (".fbx", ".dna", ".json", ".py"))
-    check("export writes DNA, FBX, curves and the Unreal script", r == {"FINISHED"} and len(files) == 5, ", ".join(files))
-    check("exported DNA reads back", read_dna(out / "UE_head.dna", geometry=False).definition.gui_control_names != [])
+
+    run = Path(tempfile.mkdtemp(prefix="export_run_", dir=out))   # new each run: nothing in <out> is deleted
+
+    def fresh(name: str) -> Path:
+        """An empty folder of this run, so files from an earlier run don't count."""
+        d = run / name
+        d.mkdir()
+        return d
+
+    def written(d: Path) -> list:
+        """Every entry of the folder: an unexpected file of any kind shows up."""
+        return sorted(p.name for p in d.iterdir())
+
+    exp = fresh("export")
+    r = bpy.ops.mfb.export_unreal(directory=str(exp), armature=arm.name)
+    files = written(exp)
+    check("export writes the two DNA files, the FBX and the curves, and no Unreal script",
+          r == {"FINISHED"} and files == ["UE.fbx", "UE_body.dna", "UE_face_curves.json", "UE_head.dna"],
+          ", ".join(files))
+    check("exported DNA reads back", read_dna(exp / "UE_head.dna", geometry=False).definition.gui_control_names != [])
     import json
-    data = json.loads((out / "UE_face_curves.json").read_text())
+    data = json.loads((exp / "UE_face_curves.json").read_text())
     jaw_c = data["curves"].get("CTRL_expressions_jawOpen", [])
     check("face curves baked per frame", len(data["times"]) == 10 and len(jaw_c) == 10 and abs(jaw_c[0]) < 0.02
           and abs(jaw_c[-1] - 1) < 0.02, f"{len(data['curves'])} curves, jawOpen {jaw_c[0]:.2f} -> {jaw_c[-1]:.2f}")
-    import ast
-    ast.parse((out / "mfb_import_face_curves.py").read_text())
-    check("Unreal import script is valid Python", True)
+    old = fresh("old_script")
+    (old / "mfb_import_face_curves.py").write_text("# a script left by an earlier version\n")
+    r = bpy.ops.mfb.export_unreal(directory=str(old), armature=arm.name, character=False, dna=False)
+    check("curves only: writes the JSON, and leaves a script already in the folder as it was",
+          r == {"FINISHED"} and written(old) == ["UE_face_curves.json", "mfb_import_face_curves.py"]
+          and (old / "mfb_import_face_curves.py").read_text() == "# a script left by an earlier version\n",
+          ", ".join(written(old)))
+    none = fresh("no_curves")
+    r = bpy.ops.mfb.export_unreal(directory=str(none), armature=arm.name, character=False, animation=False)
+    check("Face Animation Curves off: no JSON", r == {"FINISHED"} and written(none) == ["UE_body.dna", "UE_head.dna"],
+          ", ".join(written(none)))
+    # a character with a body and no head: Face Animation Curves is on by default, and there is nothing to bake
     reset_scene()
-    bpy.ops.import_scene.fbx(filepath=str(out / "UE.fbx"))
+    body = assemble(AssembleOptions(body_dna=scan.body, name="UB", materials=False))["armatures"]["body"]
+    only = fresh("body_only")
+    r = bpy.ops.mfb.export_unreal(directory=str(only), armature=body.name)
+    files = written(only)
+    check("body only, curves on: the body DNA and the FBX, no JSON",
+          r == {"FINISHED"} and len(files) == 2 and files[0].endswith(".fbx") and files[1].endswith("_body.dna"),
+          ", ".join(files))
+    reset_scene()
+    bpy.ops.import_scene.fbx(filepath=str(exp / "UE.fbx"))
     arms = [o for o in bpy.data.objects if o.type == "ARMATURE"]
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     check("character FBX reads back", len(arms) == 1 and len(arms[0].data.bones) > 1000 and len(meshes) >= 9,

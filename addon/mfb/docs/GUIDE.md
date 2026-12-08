@@ -70,9 +70,11 @@ Guides must share a group ID with the hair they guide: Unreal does not import a 
 on their own, so the exporter refuses that.
 
 ## Export to Unreal
-Writes the head and body DNA, the character FBX, the face animation curves as JSON, and
-`mfb_import_face_curves.py`. In Unreal, select an Animation Sequence and run that script
-with the JSON path to add the `CTRL_expressions_*` curves. With the head's DNA on its skeletal mesh and
+Writes the head and body DNA, the character FBX and the face animation curves as JSON. The Unreal
+script `mfb_import_face_curves.py` is not part of the extension: download it from the
+[Releases page](https://github.com/kvriel/MetaHumanForBlender/releases). In Unreal, select an Animation Sequence and, in
+the Output Log set to Cmd, run `py "<script>" "<name>_face_curves.json"` (set to Python: the same without `py`) to add the
+`CTRL_expressions_*` curves. With the head's DNA on its skeletal mesh and
 the MetaHuman face post-process anim blueprint, Unreal's RigLogic turns them into the same pose as in
 Blender. This works for the character FBX too: its morph targets are named `<mesh>__<channel>`
 (e.g. `head_lod0_mesh__jaw_open`), the names Unreal's RigLogic looks for, at full length even where

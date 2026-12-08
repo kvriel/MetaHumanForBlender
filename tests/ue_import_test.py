@@ -1,7 +1,9 @@
 """Runs inside Unreal Editor (pythonscript commandlet): import what MetaHuman for Blender exported
 and check it. Results go to <dir>/ue_results.txt.
 
-UnrealEditor-Cmd.exe <project>.uproject -run=pythonscript -script="tests/ue_import_test.py <dir>"
+UnrealEditor-Cmd.exe <project>.uproject -run=pythonscript -script="tests/ue_import_test.py <dir> [--script <file>]"
+
+--script: the mfb_import_face_curves.py to test (a release asset, say); default: unreal/ in this repository.
 """
 import importlib.util
 import json
@@ -11,7 +13,13 @@ from pathlib import Path
 
 import unreal
 
-_args = [a for a in sys.argv[1:] if not a.startswith("--")]
+_argv = sys.argv[1:]
+UE_SCRIPT = Path(__file__).resolve().parents[1] / "unreal" / "mfb_import_face_curves.py"   # not in the export
+if "--script" in _argv:
+    _k = _argv.index("--script")
+    UE_SCRIPT = Path(_argv[_k + 1])
+    del _argv[_k:_k + 2]
+_args = [a for a in _argv if not a.startswith("--")]
 SRC = Path(_args[-1]) if _args else Path(__file__).resolve().parents[1] / "tests/out/ue_verify"
 OUT = SRC / "ue_results.txt"
 OUT.write_text("", encoding="utf-8")
@@ -133,7 +141,7 @@ try:
     seq = tools.create_asset("MFB_FaceAnim", "/Game/MFB/Anim", unreal.AnimSequence, factory)
     data = json.loads((SRC / "MFB_face_curves.json").read_text(encoding="utf-8"))
     frames = len(data["times"])
-    spec = importlib.util.spec_from_file_location("mfb_import_face_curves", SRC / "mfb_import_face_curves.py")
+    spec = importlib.util.spec_from_file_location("mfb_import_face_curves", UE_SCRIPT)
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     n = mod.add_face_curves(seq, str(SRC / "MFB_face_curves.json"))
     names = unreal.AnimationLibrary.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)

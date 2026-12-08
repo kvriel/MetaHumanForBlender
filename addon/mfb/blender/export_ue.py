@@ -2,15 +2,13 @@
 
 Face animation: Unreal's MetaHuman face reads animation curves named after the raw controls
 (CTRL_expressions.jawOpen -> CTRL_expressions_jawOpen). Blender 5.3's FBX exporter does not
-carry animated shape-key weights reliably, so the curves are baked to a JSON file, and an
-Unreal editor script (ue/mfb_import_face_curves.py, written next to it) adds them to an
-Animation Sequence.
+carry animated shape-key weights reliably, so the curves are baked to a JSON file. An Unreal
+Editor script, unreal/mfb_import_face_curves.py in the repository (published with each release,
+not part of the extension), adds them to an Animation Sequence.
 """
 from __future__ import annotations
 
 import json
-import shutil
-
 from pathlib import Path
 
 import bpy
@@ -160,11 +158,8 @@ def bake_face_curves(arm, frame_start: int, frame_end: int) -> dict:
             "curves": curves}
 
 
-UE_SCRIPT = Path(__file__).resolve().parents[1] / "ue" / "mfb_import_face_curves.py"
-
-
 class MFB_OT_export_unreal(bpy.types.Operator):
-    """Export DNA, the character FBX and the face animation FBX for Unreal Engine"""
+    """Export the DNA files, the character FBX and the face animation curves (JSON) for Unreal Engine"""
     bl_idname = "mfb.export_unreal"
     bl_label = "Export to Unreal"
     bl_options = {"REGISTER"}
@@ -172,7 +167,10 @@ class MFB_OT_export_unreal(bpy.types.Operator):
     directory: StringProperty(subtype="DIR_PATH")
     armature: StringProperty()
     character: BoolProperty(name="Character FBX", default=True)
-    animation: BoolProperty(name="Face Animation Curves", default=True)
+    animation: BoolProperty(
+        name="Face Animation Curves", default=True,
+        description="Bake the face animation to <name>_face_curves.json. In Unreal, the script "
+                    "mfb_import_face_curves.py from the add-on's release page adds it to an Animation Sequence")
     dna: BoolProperty(name="DNA Files", default=True)
     frame_start: IntProperty(name="Start", default=-1)
     frame_end: IntProperty(name="End", default=-1)
@@ -209,8 +207,7 @@ class MFB_OT_export_unreal(bpy.types.Operator):
             data = bake_face_curves(arm, fs, fe)
             p = out / f"{name}_face_curves.json"
             p.write_text(json.dumps(data), encoding="utf-8")
-            shutil.copy(UE_SCRIPT, out / UE_SCRIPT.name)
-            written += [p.name, UE_SCRIPT.name]
+            written.append(p.name)
         self.report({"INFO"}, f"Wrote {', '.join(written)} to {out}")
         return {"FINISHED"}
 
@@ -226,7 +223,7 @@ class MFB_PT_export(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         layout.label(text="Writes DNA, character FBX (cm), face")
-        layout.label(text="curves (JSON) and an Unreal import script.")
+        layout.label(text="curves (JSON)")
         layout.operator("mfb.export_unreal", icon="EXPORT")
 
 

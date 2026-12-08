@@ -1,9 +1,15 @@
 """Unreal Editor script: add face animation curves exported from Blender to an Animation Sequence.
 
-In Unreal: select the Animation Sequence in the Content Browser, then run
+MetaHuman for Blender's Export to Unreal writes <name>_face_curves.json. This script is not part of
+the Blender extension: get it from the add-on's release page or from the unreal/ folder of its
+repository. Licence: GPL-3.0-or-later, like the add-on.
+
+In Unreal: select the Animation Sequence in the Content Browser, then in the Output Log, with the
+command box set to Cmd, run
     py "<path>/mfb_import_face_curves.py" "<path>/<name>_face_curves.json"
-(Output Log, Python mode, or Tools > Execute Python Script). Existing curves of the same name
-are replaced. Curve names follow the MetaHuman face (CTRL_expressions_<control>).
+or, with the box set to Python, the same line without "py". The script needs the JSON path as its
+argument, so the Execute Python Script menu item, which passes none, can't run it. Existing curves of the same name are replaced. Curve names follow the MetaHuman face
+(CTRL_expressions_<control>).
 From other scripts: import this file and call add_face_curves(sequence, json_path).
 """
 import json
@@ -56,4 +62,7 @@ def main(json_path: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if len(sys.argv) < 2:
+        unreal.log_error('Usage: py "<path>/mfb_import_face_curves.py" "<path>/<name>_face_curves.json"')
+    else:
+        main(sys.argv[1])
