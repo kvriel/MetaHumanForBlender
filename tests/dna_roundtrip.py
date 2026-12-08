@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _plainpath  # noqa: E402,F401  (mfb.dna / mfb.core without Blender)
 
 from mfb.dna.reader import read_dna  # noqa: E402
 from mfb.dna.writer import dna_bytes  # noqa: E402

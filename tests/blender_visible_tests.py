@@ -59,7 +59,7 @@ def unregister_all() -> None:
     mfb = sys.modules.get("mfb")
     if mfb is None:
         return
-    for mod in reversed(mfb._blender_modules()):
+    for mod in reversed(mfb._MODULES):
         try:
             mod.unregister()
         except Exception:

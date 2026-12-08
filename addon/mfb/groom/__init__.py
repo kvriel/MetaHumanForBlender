@@ -3,12 +3,12 @@
 Entry points for the add-on: `from .groom import register as register_groom, unregister as unregister_groom`.
 """
 
+from . import ui
+
 
 def register():
-    from . import ui
     ui.register()
 
 
 def unregister():
-    from . import ui
     ui.unregister()
