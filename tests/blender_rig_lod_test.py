@@ -89,6 +89,16 @@ try:
     arm[rig.PROP_LOD] = 0
     rig.update_rig(arm, force=True)
     check("back at LOD 0, those joints are driven again", len([i for i in gone if not at_rest(pbs[i])]) == len(posed))
+
+    # a joint posed by hand after the rig last wrote it (as while the face rig doesn't run) keeps that pose
+    hand = pbs[gone[0]]
+    hand.rotation_euler = (0.3, 0.0, 0.0)
+    arm[rig.PROP_LOD] = low
+    rig.update_rig(arm, force=True)
+    check(f"a joint posed by hand before the change to LOD {low} keeps that pose",
+          abs(hand.rotation_euler.x - 0.3) < 1e-6, f"{hand.name} at {hand.rotation_euler.x:.3f}")
+    check("while the others go to rest", all(at_rest(pbs[i]) for i in gone[1:]),
+          f"{sum(not at_rest(pbs[i]) for i in gone[1:])} still posed")
 except Exception:
     traceback.print_exc()
     results.append(False)
