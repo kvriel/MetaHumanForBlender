@@ -6,7 +6,9 @@ animated upper arm (body correctives) is baked; on sampled frames the keys, play
 update_rig(force=True) writes there (bones, shape keys, wrinkle values). A new bake replaces only the baked actions, a
 stopped one changes nothing, two characters bake on their own, and the saved file, opened by a Blender without the
 extension, plays the baked frames (what the live rig writes, within 1e-5) and renders them as the live rig does. tests/blender_bake_keys_test.py checks the keys themselves with a
-stand-in rig and no Epic data.
+stand-in rig and no Epic data. A head DNA without blend shapes at LOD 0 (UE 5.8's SKM_Face.dna has none) gives no
+shape keys to bake: shape keys are then checked by that test only. A folder whose head has some (a MetaHuman Creator
+export, its head and body renamed SKM_Face.dna and SKM_Body.dna) checks them on real rigs too.
 """
 import json
 import subprocess
@@ -24,6 +26,7 @@ from _testutil import reset_scene  # noqa: E402
 import mfb  # noqa: E402
 from mfb.blender import bake, rig  # noqa: E402
 from mfb.blender.assemble import AssembleOptions, assemble, scan_folder  # noqa: E402
+from mfb.dna.reader import read_dna  # noqa: E402
 
 folder, out = sys.argv[sys.argv.index("--") + 1:][:2]
 out = Path(out)
@@ -130,9 +133,20 @@ try:
     r = run(bpy.ops.mfb.bake_rig, armature=arm.name)
     check("Face Board mode: Bake finishes", r == {"FINISHED"}, r)
     worst, rows, what = baked_vs_live(arm, sc)
-    check("the rigs ran: body and face bones, shape keys, wrinkle values to bake",
-          len(what["bones"]) > 100 and what["keys"] and what["maps"],
-          f"{len(what['bones'])} bones, {len(what['keys'])} shape key sets, {len(what['maps'])} wrinkle meshes")
+    head_dna = read_dna(scan.head)              # the head meshes with blend shapes at LOD 0 (the character's LOD)
+    targeted = {int(mi) for mi in head_dna.definition.lod_meshes.for_lod(0) if head_dna.meshes[int(mi)].blend_shapes}
+    heads = {int(o["mfb_mesh_index"]): o for o in arm.children if o.type == "MESH" and o.get("mfb_role") == "head"}
+    shaped = {heads[i].data.shape_keys for i in targeted if i in heads} - {None}
+    check("the rigs ran: body and face bones, wrinkle values, and the shape keys of each head mesh with LOD 0 blend "
+          "shapes, to bake" + ("" if targeted else " (this head DNA has none)"),
+          len(what["bones"]) > 100 and bool(what["maps"]) and targeted <= set(heads) and len(shaped) == len(targeted)
+          and set(what["keys"]) == shaped,
+          f"{len(what['bones'])} bones, {len(what['keys'])} shape key sets for {len(targeted)} head meshes with "
+          f"blend shapes, {len(what['maps'])} wrinkle meshes")
+    played = [k for k in shaped if k.animation_data and any(
+        s.action is not None and s.action.get(bake.PROP_BAKE) == arm for t in k.animation_data.nla_tracks for s in t.strips)]
+    check("each of those shape key sets has an action of the bake on an NLA strip", len(played) == len(shaped),
+          f"{len(played)} of {len(shaped)} sets")
     check(f"Face Board mode: on frames {FRAMES} the keys give what update_rig writes (within {TOL})", worst <= TOL,
           f"largest difference {worst:.2e}")
     moving = rows[1][0] - rows[8][0]
