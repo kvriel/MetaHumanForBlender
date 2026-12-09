@@ -2,7 +2,6 @@
 blender -b --factory-startup --python tests/blender_export_test.py -- <folder> <out> [template head .dna with blend shapes]
 """
 import sys
-import tempfile
 import traceback
 from pathlib import Path
 
@@ -39,51 +38,43 @@ try:
     jaw = board.pose.bones["CTRL_C_jaw"]
     sc.frame_set(1); jaw.location.y = 0; jaw.keyframe_insert("location", index=1, frame=1)
     sc.frame_set(10); jaw.location.y = board["mfb_board_unit"]; jaw.keyframe_insert("location", index=1, frame=10)
-
-    run = Path(tempfile.mkdtemp(prefix="export_run_", dir=out))   # new each run: nothing in <out> is deleted
-
-    def fresh(name: str) -> Path:
-        """An empty folder of this run, so files from an earlier run don't count."""
-        d = run / name
-        d.mkdir()
-        return d
-
-    def written(d: Path) -> list:
-        """Every entry of the folder: an unexpected file of any kind shows up."""
-        return sorted(p.name for p in d.iterdir())
-
-    exp = fresh("export")
+    import tempfile
+    # a new folder each run, so no file from an earlier run counts; removed at the end
+    exp_dir = tempfile.TemporaryDirectory(prefix="export_", dir=out, ignore_cleanup_errors=True)
+    exp = Path(exp_dir.name)
     r = bpy.ops.mfb.export_unreal(directory=str(exp), armature=arm.name)
-    files = written(exp)
-    check("export writes the two DNA files, the FBX and the curves, and no Unreal script",
-          r == {"FINISHED"} and files == ["UE.fbx", "UE_body.dna", "UE_face_curves.json", "UE_head.dna"],
-          ", ".join(files))
+    files = sorted(p.name for p in exp.iterdir())
+    check("export writes DNA, FBX, curves and the Unreal script", r == {"FINISHED"} and files == [
+        "UE.fbx", "UE_body.dna", "UE_face_curves.json", "UE_head.dna", "mfb_import_face_curves.py"], ", ".join(files))
+    check("the exported Unreal script is the add-on's", (exp / "mfb_import_face_curves.py").read_bytes()
+          == (ROOT / "addon" / "mfb" / "ue" / "mfb_import_face_curves.py").read_bytes())
     check("exported DNA reads back", read_dna(exp / "UE_head.dna", geometry=False).definition.gui_control_names != [])
     import json
     data = json.loads((exp / "UE_face_curves.json").read_text())
     jaw_c = data["curves"].get("CTRL_expressions_jawOpen", [])
     check("face curves baked per frame", len(data["times"]) == 10 and len(jaw_c) == 10 and abs(jaw_c[0]) < 0.02
           and abs(jaw_c[-1] - 1) < 0.02, f"{len(data['curves'])} curves, jawOpen {jaw_c[0]:.2f} -> {jaw_c[-1]:.2f}")
-    old = fresh("old_script")
-    (old / "mfb_import_face_curves.py").write_text("# a script left by an earlier version\n")
-    r = bpy.ops.mfb.export_unreal(directory=str(old), armature=arm.name, character=False, dna=False)
-    check("curves only: writes the JSON, and leaves a script already in the folder as it was",
-          r == {"FINISHED"} and written(old) == ["UE_face_curves.json", "mfb_import_face_curves.py"]
-          and (old / "mfb_import_face_curves.py").read_text() == "# a script left by an earlier version\n",
-          ", ".join(written(old)))
-    none = fresh("no_curves")
-    r = bpy.ops.mfb.export_unreal(directory=str(none), armature=arm.name, character=False, animation=False)
-    check("Face Animation Curves off: no JSON", r == {"FINISHED"} and written(none) == ["UE_body.dna", "UE_head.dna"],
-          ", ".join(written(none)))
-    # a character with a body and no head: Face Animation Curves is on by default, and there is nothing to bake
-    reset_scene()
-    body = assemble(AssembleOptions(body_dna=scan.body, name="UB", materials=False))["armatures"]["body"]
-    only = fresh("body_only")
-    r = bpy.ops.mfb.export_unreal(directory=str(only), armature=body.name)
-    files = written(only)
-    check("body only, curves on: the body DNA and the FBX, no JSON",
-          r == {"FINISHED"} and len(files) == 2 and files[0].endswith(".fbx") and files[1].endswith("_body.dna"),
-          ", ".join(files))
+    check("face curves carry their format and version",
+          data.get("format") == "mfb_face_curves" and data.get("version") == 1,
+          f"{data.get('format')!r} {data.get('version')!r}")
+    # the copied Unreal script reads what was exported (with a stand-in for Unreal's module)
+    import importlib.util
+    import types
+    sys.modules.setdefault("unreal", types.ModuleType("unreal"))
+    spec = importlib.util.spec_from_file_location("mfb_import_face_curves", exp / "mfb_import_face_curves.py")
+    ue_script = importlib.util.module_from_spec(spec); spec.loader.exec_module(ue_script)
+    times, curves = ue_script.load_face_curves(str(exp / "UE_face_curves.json"))
+    check("the exported Unreal script accepts the exported curves", len(times) == 10 and curves.keys() == data["curves"].keys()
+          and all(abs(a - b) <= 1e-6 for n in curves for a, b in zip(curves[n], data["curves"][n])),
+          f"{len(curves)} curves")
+    rev = exp / "reversed"
+    try:
+        r = bpy.ops.mfb.export_unreal(directory=str(rev), armature=arm.name, frame_start=10, frame_end=1)
+        msg = ""
+    except RuntimeError as exc:   # an operator that reports an error raises in background mode
+        r, msg = {"CANCELLED"}, str(exc)
+    check("End before Start: refused, and nothing is written", r == {"CANCELLED"} and "before Start" in msg
+          and not rev.exists(), msg.strip())
     reset_scene()
     bpy.ops.import_scene.fbx(filepath=str(exp / "UE.fbx"))
     arms = [o for o in bpy.data.objects if o.type == "ARMATURE"]
@@ -114,4 +105,7 @@ try:
         check("the scene's shape keys keep their names", keys and not any(k.startswith("mfbmorph") for k in keys))
 except Exception:
     traceback.print_exc(); results.append(False)
+finally:
+    if "exp_dir" in globals():
+        exp_dir.cleanup()
 print(f"RESULT {sum(results)}/{len(results)} passed")

@@ -101,8 +101,8 @@ Save your settings as presets to reuse on every character.
 ### Send it home to Unreal
 
 When you're done, export everything Unreal needs: the character's DNA, a character FBX and your
-face animation. A ready-made Unreal script, on the Releases page, loads the animation into Unreal
-for you, and the face moves there exactly as it did in Blender.
+face animation. A ready-made script loads the animation into Unreal for you, and the face moves
+there exactly as it did in Blender.
 
 ![The Export to Unreal panel and its one button, beside the full-body MetaHuman](docs/images/howto/export.jpg)
 

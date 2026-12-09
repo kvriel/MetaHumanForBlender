@@ -26,8 +26,8 @@ Export to Unreal sends the character, its DNA and its face animation back to Unr
      Pose Editor changes.
    - **Character FBX:** `<name>.fbx` in centimetres, every mesh and LOD, with every morph target
      named the way Unreal's RigLogic expects (`<mesh>__<channel>`).
-   - **Face Animation Curves:** `<name>_face_curves.json`. **Start** and **End** set the frames; -1
-     uses the scene's range.
+   - **Face Animation Curves:** `<name>_face_curves.json`, plus the Unreal script
+     `mfb_import_face_curves.py`. **Start** and **End** set the frames; -1 uses the scene's range.
 3. **Pick the output folder and click Export to Unreal** at the bottom right. The status bar says
    *Wrote … to …*.
 
@@ -35,23 +35,20 @@ Export to Unreal sends the character, its DNA and its face animation back to Unr
 
 1. Import the FBX, or apply the DNA files to your MetaHuman as usual.
 2. To bring the face animation across:
-   1. Download `mfb_import_face_curves.py` from the
-      [Releases page](https://github.com/kvriel/MetaHumanForBlender/releases), next to the add-on. It is an Unreal
-      Editor script, so it isn't part of the Blender extension. The same file is in the
-      repository's [`unreal`](https://github.com/kvriel/MetaHumanForBlender/tree/main/unreal) folder.
-   2. Select an Animation Sequence in the Content Browser.
-   3. In the **Output Log**, with the command box on its left set to **Cmd**, run:
+   1. Select the Animation Sequence in the Content Browser, and only that one: the script changes
+      and saves every Animation Sequence that is selected.
+   2. In the **Output Log**, with the command box on its left set to **Cmd**, run:
 
       ```
-      py "<path to>/mfb_import_face_curves.py" "<folder>/<name>_face_curves.json"
+      py "<folder>/mfb_import_face_curves.py" "<folder>/<name>_face_curves.json"
       ```
 
-      With the box set to **Python**, type the same line without `py`: the script's path, then the
-      JSON file's path. **Execute Python Script** in Unreal's menus can't run it: it doesn't pass
-      the JSON file's path.
+      With the box set to **Python**, type the same line without `py`. **Tools → Execute Python
+      Script** can't run it: it doesn't pass the JSON file's path.
 
    This adds the `CTRL_expressions_*` curves to the sequence and replaces any curves of the same
-   name that are already there.
+   name that are already there. The script checks the whole JSON file first: if it can't use the
+   file, the Output Log says why and nothing is changed.
 
 With the head's DNA on the skeletal mesh and the MetaHuman face post-process anim blueprint on it,
 Unreal's RigLogic turns those curves into the same face as in Blender.
@@ -73,8 +70,10 @@ what a level of detail keeps, use **Game LOD** in the Expression Editor
   from a file with only that character.
 - **The face animation is too short.** Set **Start** and **End**, or the scene's frame range,
   before exporting.
-- **`mfb_import_face_curves.py` isn't in the export folder.** Earlier versions copied it there;
-  the extension now holds Blender files only. Download it from the
-  [Releases page](https://github.com/kvriel/MetaHumanForBlender/releases) or the repository's
-  [`unreal`](https://github.com/kvriel/MetaHumanForBlender/tree/main/unreal) folder. A copy left
-  by an earlier export still works with new exports: the JSON format hasn't changed.
+- **"End frame … is before Start frame …".** Swap **Start** and **End**, or fix the scene's frame
+  range. Nothing was written.
+- **The Output Log says the face curves come from a newer MetaHuman for Blender.** Use the
+  `mfb_import_face_curves.py` from the same export folder as the JSON file: an older copy of the
+  script can't read files from newer versions.
+- **The Output Log shows `Usage: py …`.** The script was run without the JSON file's path: run the
+  whole line from step 2.

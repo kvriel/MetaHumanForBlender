@@ -119,8 +119,7 @@ jobs:
           $title = "MetaHuman for Blender $v"
           $files = @("dist/MetaHuman-for-Blender-$v.zip",
                      "dist/MetaHuman-for-Blender-$v-Setup.exe",
-                     "dist/MetaHuman-for-Blender-$v-macOS.zip",
-                     "unreal/mfb_import_face_curves.py")
+                     "dist/MetaHuman-for-Blender-$v-macOS.zip")
           foreach ($f in $files) { if (-not (Test-Path $f)) { throw "Missing $f" } }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {

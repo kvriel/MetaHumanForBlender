@@ -47,3 +47,4 @@ Run-Suite "Game LOD preview (Blender)" { & $blender -b --factory-startup --pytho
 Run-Suite "Groom Exporter (Blender)" { & $blender -b --factory-startup --python tests\blender_groom_test.py -- "$out\groom" }
 Run-Suite "Preferences (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_prefs_test.py }
 Run-Suite "Unreal export (Blender)" { & $blender -b --factory-startup --python tests\blender_export_test.py -- $arch "$out\ue_export" $tmpl }
+Run-Suite "Unreal face curves script" { & $py tests\face_curves_script_test.py }

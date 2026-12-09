@@ -2,10 +2,10 @@
 (ABP_Face_PostProcess) using the exported face curves, and record joints, morph targets and curves.
 
 UnrealEditor.exe <project> -noxgeshadercompile
-    -ExecutePythonScript="tests/ue_riglogic_test.py <export_dir> <out_dir> [frames...] [--fbx <file>] [--script <file>] --quit"
+    -ExecutePythonScript="tests/ue_riglogic_test.py <export_dir> <out_dir> [frames...] [--fbx <file>] --quit"
 
-<export_dir> holds MFB_head.dna and MFB_face_curves.json (Export to Unreal); the curves are applied with
-unreal/mfb_import_face_curves.py from this repository, or with --script <file> another copy (a release asset, say). With --fbx, the head is the character FBX from Export to Unreal instead of the mesh
+<export_dir> holds MFB_head.dna, MFB_face_curves.json and mfb_import_face_curves.py (Export to
+Unreal). With --fbx, the head is the character FBX from Export to Unreal instead of the mesh
 Unreal's DNA importer builds, so the FBX's morph target names are tested too. Writes <out_dir>/ue_actual.json and <out_dir>/ue_riglogic_log.txt. Needs the
 MetaHumanCharacter plugin (MetaHuman Creator Core Data) for ABP_Face_PostProcess. Then:
 
@@ -31,11 +31,6 @@ FBX = None
 if "--fbx" in argv:
     k = argv.index("--fbx")
     FBX = Path(argv[k + 1])
-    del argv[k:k + 2]
-UE_SCRIPT = Path(__file__).resolve().parents[1] / "unreal" / "mfb_import_face_curves.py"   # not in the export
-if "--script" in argv:
-    k = argv.index("--script")
-    UE_SCRIPT = Path(argv[k + 1])
     del argv[k:k + 2]
 args = [a for a in argv if not a.startswith("--")]
 SRC, OUT = Path(args[0]), Path(args[1])
@@ -168,7 +163,7 @@ def setup():
     factory = unreal.AnimSequenceFactory()
     factory.set_editor_property("target_skeleton", skel)
     seq = tools.create_asset("MFB_RL_FaceAnim", DEST, unreal.AnimSequence, factory)
-    spec = importlib.util.spec_from_file_location("mfb_import_face_curves", UE_SCRIPT)
+    spec = importlib.util.spec_from_file_location("mfb_import_face_curves", SRC / "mfb_import_face_curves.py")
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     n = mod.add_face_curves(seq, str(SRC / "MFB_face_curves.json"))
     log(f"{n} face curves on {seq.get_name()}")

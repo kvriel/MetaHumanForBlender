@@ -2,13 +2,15 @@
 
 Face animation: Unreal's MetaHuman face reads animation curves named after the raw controls
 (CTRL_expressions.jawOpen -> CTRL_expressions_jawOpen). Blender 5.3's FBX exporter does not
-carry animated shape-key weights reliably, so the curves are baked to a JSON file. An Unreal
-Editor script, unreal/mfb_import_face_curves.py in the repository (published with each release,
-not part of the extension), adds them to an Animation Sequence.
+carry animated shape-key weights reliably, so the curves are baked to a JSON file, and an
+Unreal editor script (ue/mfb_import_face_curves.py, written next to it) adds them to an
+Animation Sequence. The JSON carries a format name and version, which the script checks.
 """
 from __future__ import annotations
 
 import json
+import shutil
+
 from pathlib import Path
 
 import bpy
@@ -138,6 +140,11 @@ def export_character_fbx(path: Path, armature, meshes) -> None:
             taken.name = "Armature"
 
 
+FACE_CURVES_FORMAT = "mfb_face_curves"   # ue/mfb_import_face_curves.py FORMAT
+# Raise it, and the script's VERSION, when the file changes in a way an older script would misread.
+FACE_CURVES_VERSION = 1
+
+
 def bake_face_curves(arm, frame_start: int, frame_end: int) -> dict:
     """Raw face control values on every frame, with Unreal curve names."""
     rt = rig.runtime(arm, "head")
@@ -153,13 +160,17 @@ def bake_face_curves(arm, frame_start: int, frame_end: int) -> dict:
             curves[ue_curve_name(n)].append(round(float(root.get(rig.raw_attr_name(n), 0.0)) if root else 0.0, 6))
     scene.frame_set(keep)
     fps = scene.render.fps / scene.render.fps_base
-    return {"fps": fps, "frame_start": frame_start, "frame_end": frame_end,
+    return {"format": FACE_CURVES_FORMAT, "version": FACE_CURVES_VERSION,
+            "fps": fps, "frame_start": frame_start, "frame_end": frame_end,
             "times": [round((f - frame_start) / fps, 6) for f in range(frame_start, frame_end + 1)],
             "curves": curves}
 
 
+UE_SCRIPT = Path(__file__).resolve().parents[1] / "ue" / "mfb_import_face_curves.py"
+
+
 class MFB_OT_export_unreal(bpy.types.Operator):
-    """Export the DNA files, the character FBX and the face animation curves (JSON) for Unreal Engine"""
+    """Export the DNA files, the character FBX and the face animation curves for Unreal Engine"""
     bl_idname = "mfb.export_unreal"
     bl_label = "Export to Unreal"
     bl_options = {"REGISTER"}
@@ -169,11 +180,12 @@ class MFB_OT_export_unreal(bpy.types.Operator):
     character: BoolProperty(name="Character FBX", default=True)
     animation: BoolProperty(
         name="Face Animation Curves", default=True,
-        description="Bake the face animation to <name>_face_curves.json. In Unreal, the script "
-                    "mfb_import_face_curves.py from the add-on's release page adds it to an Animation Sequence")
+        description="Bake the face animation to <name>_face_curves.json, and copy mfb_import_face_curves.py, "
+                    "the Unreal Editor script that adds it to an Animation Sequence")
     dna: BoolProperty(name="DNA Files", default=True)
-    frame_start: IntProperty(name="Start", default=-1)
-    frame_end: IntProperty(name="End", default=-1)
+    # -1: the scene's start or end; the minimum, so no other negative value stands for it
+    frame_start: IntProperty(name="Start", default=-1, min=-1)
+    frame_end: IntProperty(name="End", default=-1, min=-1)
 
     def invoke(self, context, event):
         context.window_manager.fileselect_add(self)
@@ -185,6 +197,14 @@ class MFB_OT_export_unreal(bpy.types.Operator):
         if arm is None:
             self.report({"ERROR"}, "No assembled character found")
             return {"CANCELLED"}
+        curves = self.animation and bool(arm.get("mfb_head_dna"))
+        if curves:
+            scene = context.scene
+            fs = self.frame_start if self.frame_start >= 0 else scene.frame_start
+            fe = self.frame_end if self.frame_end >= 0 else scene.frame_end
+            if fe < fs:   # checked first, so a refused export writes nothing
+                self.report({"ERROR"}, f"End frame {fe} is before Start frame {fs}: nothing was exported")
+                return {"CANCELLED"}
         out = Path(bpy.path.abspath(self.directory))
         out.mkdir(parents=True, exist_ok=True)
         name = arm.name.removesuffix("_head_rig").removesuffix("_body_rig").removesuffix("_rig")
@@ -200,14 +220,12 @@ class MFB_OT_export_unreal(bpy.types.Operator):
             p = out / f"{name}.fbx"
             export_character_fbx(p, arm, meshes)
             written.append(p.name)
-        if self.animation and arm.get("mfb_head_dna"):
-            scene = context.scene
-            fs = self.frame_start if self.frame_start >= 0 else scene.frame_start
-            fe = self.frame_end if self.frame_end >= 0 else scene.frame_end
+        if curves:
             data = bake_face_curves(arm, fs, fe)
             p = out / f"{name}_face_curves.json"
             p.write_text(json.dumps(data), encoding="utf-8")
-            written.append(p.name)
+            shutil.copy(UE_SCRIPT, out / UE_SCRIPT.name)
+            written += [p.name, UE_SCRIPT.name]
         self.report({"INFO"}, f"Wrote {', '.join(written)} to {out}")
         return {"FINISHED"}
 
@@ -223,7 +241,7 @@ class MFB_PT_export(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         layout.label(text="Writes DNA, character FBX (cm), face")
-        layout.label(text="curves (JSON)")
+        layout.label(text="curves (JSON) and an Unreal import script.")
         layout.operator("mfb.export_unreal", icon="EXPORT")
 
 
