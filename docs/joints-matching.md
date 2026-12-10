@@ -7,7 +7,7 @@ it fits the joints to a reshaped neutral face, and copies joint motion from one 
 another.
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Expression Editor**.
+**Expression Editor**, or use the **MetaHuman** menu in the top bar → **Expression Editor**.
 Save your .blend file first: your changes go into a working copy of the DNA next to it.
 
 ![The Expression Editor on its Joints Matching tab with numbered steps: 1 the rig picker, 2 the tabs, 3 Run Joints Matching, 4 the source expression browDownL in the list, 5 Copy Joints To set to browDownR and the Copy button](images/howto/steps/expr_joints.jpg)

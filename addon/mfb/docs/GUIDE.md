@@ -1,7 +1,10 @@
 # MetaHuman for Blender guide
 
-Everything is in the 3D Viewport sidebar (**N**), tab **MetaHuman**. **Edit → Preferences →
-Add-ons → MetaHuman for Blender** shows the version and environment checks, and opens this guide.
+Everything is in the 3D Viewport sidebar (**N**), tab **MetaHuman**, and in the
+**MetaHuman** menu in the top bar (it opens each tool as a floating panel). Once a day, when
+Blender's Allow Online Access is on, the add-on looks for a newer version and offers to install
+it (**MetaHuman → Check for Updates** at any time; turn the daily check off in the add-on
+preferences).
 
 ## Character Assembler
 1. **MetaHumans Directory**: the folder with your exported MetaHumans (MetaHuman Creator's

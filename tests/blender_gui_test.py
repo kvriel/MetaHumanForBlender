@@ -294,9 +294,9 @@ def s_help():
     check("all six tool panels are in the 3D Viewport sidebar, tab MetaHuman",
           all(p is not None and (p.bl_space_type, p.bl_region_type, p.bl_category) == ("VIEW_3D", "UI", "MetaHuman")
               for p in panels))
-    check("no top-bar menu, Open Tool or Check for Updates (extension review, #23)",
-          not hasattr(bpy.types, "MFB_MT_main")
-          and not {"open_tool", "check_updates", "about"} & set(dir(bpy.ops.mfb)))
+    check("the top-bar MetaHuman menu, Open Tool, Check for Updates and About are back (#43)",
+          hasattr(bpy.types, "MFB_MT_main")
+          and {"open_tool", "check_updates", "about"} <= set(dir(bpy.ops.mfb)))
     r = bpy.ops.mfb.copy_about()
     text = bpy.context.window_manager.clipboard
     check("Copy Details copies the version and four environment checks",

@@ -8,7 +8,7 @@ when they bend. Each **solver** watches one or more driver joints (say, the uppe
 joints around it should move in that position (the **driven** joints).
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Pose Editor**.
+**Pose Editor**, or use the **MetaHuman** menu in the top bar → **Pose Editor**.
 Save your .blend file first: your edits go into a working copy of the DNA next to it.
 
 ![The Pose Editor with numbered steps: 1 the armature, rig kind and Unpack RigLogic, 2 the RBF Solvers list with upperarm_l selected, 3 the RBF Poses list, 4 Edit Selected](images/howto/steps/pose.jpg)

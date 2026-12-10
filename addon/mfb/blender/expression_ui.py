@@ -1634,7 +1634,7 @@ class MFB_UL_bookmarks(bpy.types.UIList):
 class MFB_PT_expression(bpy.types.Panel):
     bl_label = "Expression Editor"
     bl_idname = "MFB_PT_expression"
-    bl_ui_units_x = 18          # width when opened as a floating panel (wm.call_panel)
+    bl_ui_units_x = 18          # width when opened as a floating panel from the menu
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "MetaHuman"
