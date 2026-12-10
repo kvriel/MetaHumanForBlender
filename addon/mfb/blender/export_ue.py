@@ -16,6 +16,7 @@ from pathlib import Path
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
+from ..core.fit import owned_colours as fit_colours
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
 from . import game_lod, rig
@@ -261,6 +262,9 @@ def export_character_fbx(path: Path, armature, meshes, joints=None, *, strict: b
             ob = src.copy()
             ob.data = src.data.copy()
             datas.append(ob.data)
+            fit = fit_colours(ob.data)
+            if fit is not None:                       # the Fit Report's display, not the character's
+                ob.data.color_attributes.remove(fit)
             ob.animation_data_clear()
             if ob.data.shape_keys:
                 ob.data.shape_keys.animation_data_clear()

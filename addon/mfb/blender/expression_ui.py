@@ -348,6 +348,14 @@ class MFB_ExprState(bpy.types.PropertyGroup):
     source_mesh: PointerProperty(type=bpy.types.Object, name="Mesh", poll=lambda s, o: o.type == "MESH",
                                  description="A mesh with the head's LOD 0 topology, for Apply From Mesh or "
                                              "Neutral From Mesh: a scan wrapped to the head, another sculpt...")
+    fit_reference: PointerProperty(type=bpy.types.Object, name="Reference", poll=lambda s, o: o.type == "MESH",
+                                   description="Fit Report: the mesh to measure the head against, any topology "
+                                               "(a head conformed elsewhere, a scan...)")
+    fit_colours: BoolProperty(name="Colour the Head", default=True,
+                              description="Fit Report: show the distances on the head, in its MFB Fit Distance "
+                                          "colour attribute (Viewport Shading > Color > Attribute)")
+    fit_full_mm: FloatProperty(name="Red At (mm)", default=10.0, min=0.1, soft_max=50.0,
+                               description="Fit Report: the distance shown in red; 0 mm is blue")
     source_collection: PointerProperty(type=bpy.types.Collection, name="Collection",
                                        description="Meshes named <expression> or SCULPT_<expression>, for "
                                                    "Apply Collection")
@@ -1694,6 +1702,16 @@ class MFB_PT_expression(bpy.types.Panel):
             row = layout.row(align=True)
             row.prop(st, "source_mesh", text="")
             row.operator("mfb.expr_neutral_from_mesh", icon="MESH_DATA")
+            box = layout.box()
+            row = box.row(align=True)
+            row.prop(st, "fit_reference", text="")
+            row.operator("mfb.expr_fit_report", icon="DRIVER_DISTANCE")
+            row = box.row(align=True)
+            row.prop(st, "fit_colours")
+            sub = row.row(align=True)
+            sub.active = st.fit_colours
+            sub.prop(st, "fit_full_mm")
+            box.operator("mfb.expr_fit_region", icon="GROUP_VERTEX")
         elif st.mode == "SKIN":
             layout.label(text="Weight-paint the head (and selected meshes), then:")
             layout.operator("mfb.expr_apply_skin", icon="MOD_VERTEX_WEIGHT")
