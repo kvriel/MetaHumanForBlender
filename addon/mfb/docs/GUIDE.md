@@ -49,7 +49,11 @@ get an Armature modifier on the rig; the character's own meshes are left alone.
 - **Neutral Pose**: edit or sculpt the head's Basis, then **Apply Neutral**. Joints follow
   (least-squares matching; the joints the head shares with the body stay) and lower LODs are
   updated. **Keep Neck Seam** keeps the head's neck seam on the body's, at every LOD. **Neutral From Mesh** takes the neutral
-  from a mesh with the head's LOD 0 topology (a wrapped scan, say).
+  from a mesh with the head's LOD 0 topology (a wrapped scan, say). **Fit Report** measures how far
+  the head's neutral lies from a reference mesh of any topology, over the front of the face: median,
+  90th percentile and largest distance in mm, and, with **Colour the Head**, the distances on the
+  head (Solid shading, Color > Attribute). **Region to Vertex Group** makes the measured region a
+  vertex group, `MFB Fit Region`, to paint.
 - **Expression Poses**: pick an expression, **Sculpt Expression**, sculpt the copy, **Apply
   Sculpt**. The sculpt becomes the expression's corrective shape. Propagation can keep the
   combination shapes as they were (locked expressions are never changed). It keeps each

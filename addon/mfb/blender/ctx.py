@@ -35,3 +35,18 @@ def set_mode(obj: bpy.types.Object, mode: str) -> None:
     kw.update(active_object=obj, object=obj, view_layer=bpy.context.view_layer)
     with bpy.context.temp_override(**kw):
         bpy.ops.object.mode_set(mode=mode)
+
+
+def redraw_3d_views(wm=None) -> int:
+    """Ask every 3D Viewport, in every window of `wm` (the context's window manager by default), to redraw; returns
+    how many. Blender redraws the region of a clicked button, not the viewports, when what an operator changed was
+    already evaluated (view_layer.update()), so a face an operator posed that way could show only at the next
+    redraw."""
+    wm = wm if wm is not None else bpy.context.window_manager
+    count = 0
+    for win in wm.windows if wm else ():
+        for area in win.screen.areas if win.screen else ():
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+                count += 1
+    return count

@@ -49,6 +49,33 @@ whole face from scans, see [Calibrate a face from scans](expression-poses.md#cal
 When you're done checking, click **Face Board** in the [Face Rig](face-rig.md) panel: the preview
 buttons switch the face to Raw Attributes, so the board doesn't drive the face until you do.
 
+## Measure the fit to a reference mesh
+
+**Fit Report**, under Neutral From Mesh, tells how close the head is to another mesh: a head
+conformed in MetaHuman Creator, a head wrapped by another tool, a scan. The reference can have
+any topology.
+
+1. **Pick the reference mesh** in the field next to **Fit Report**.
+2. **Click Fit Report.** For each vertex of the face, from the forehead to under the chin and
+   between the ears, it measures the distance to the nearest point of the reference's surface.
+   The status line gives the median, the 90th percentile and the largest distance in mm, and the
+   number of vertices measured. The armature keeps the last report (`mfb_fit_report`).
+3. **See where the fit is off:** with **Colour the Head** on, the head shows the distances, blue
+   at 0 mm to red at **Red At**. Set the viewport's **Solid** shading to **Color > Attribute** to
+   see them. Vertices outside the region are grey.
+
+The head is measured at its neutral (its Basis), whatever expression the face shows; the
+reference as it shows, modifiers included. Both are read in world space, and the distances are in
+mm whether the character was assembled in metres or in centimetres. The face region is defined on the head's UVs, which every MetaHuman head shares, so the
+same vertices are measured on every character, whatever its size or placement, and after an
+edit.
+
+**Your own region:** click **Region to Vertex Group**. The head gets an `MFB Fit Region` vertex
+group holding the face region; paint it in Weight Paint mode. While the group exists, the report
+measures its vertices with a weight of 0.5 or more. Delete the group to go back to the face
+region. The colours and the group stay out of [Export to Unreal](export-to-unreal.md) and the DNA.
+A colour attribute of your own keeps its name and goes to Unreal as before.
+
 ## Things to keep in mind
 
 - Move vertices, but don't add or delete them: the DNA keeps a fixed vertex count for every mesh.
@@ -69,6 +96,21 @@ buttons switch the face to Raw Attributes, so the board doesn't drive the face u
 - **"… has N vertices, the head of … M"** (Neutral From Mesh). The mesh doesn't have the head's
   LOD 0 topology. A scan has to be wrapped to the head first, keeping its vertex order.
 - **The expression list is empty.** Click the refresh button next to the rig picker.
+- **"Pick a reference mesh…"**, **"… is the head itself"** or **"… has no faces"** (Fit
+  Report). Pick another mesh than `head_lod0_mesh`, one with faces.
+- **"… isn't in the view layer"** or **"… isn't evaluated in the view layer"** (Fit Report). The
+  reference's or the head's collection is excluded (its checkbox in the Outliner is off), or the
+  object is disabled in viewports (its monitor icon). Turn it back on, so the mesh is measured
+  where it is and as it shows, modifiers included.
+- **"… is in Edit Mode"** (Fit Report, Region to Vertex Group). Switch the head to Object Mode:
+  Blender stores Edit Mode changes only when you leave it.
+- **"… has 2 LOD 0 head meshes"**. A copy of the head is still parented to the rig: delete it, or
+  unparent it (an unparented copy can be the reference).
+- **The head shows no colours after Fit Report.** Set the viewport's Solid shading to **Color >
+  Attribute**, or check that **Colour the Head** is on.
+- **The Fit Report numbers are large where the reference has no surface** (inside the mouth,
+  behind the eyelids): those vertices measure to whatever lies nearest. Leave them out by painting
+  your own region.
 - **The face board stopped moving the face.** Click **Face Board** in the Face Rig panel.
 - **The neck changed back near the body.** That is **Keep Neck Seam**: the seam stays on the body.
   To move the neckline itself, turn it off. The body doesn't follow, so a warning says how far
