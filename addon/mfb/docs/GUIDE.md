@@ -30,6 +30,13 @@ jewellery) to the rig with the body's weights, from the nearest point on the bod
 meshes) handed over to the `head` joint along a band from `neck_01` (0) to `head` (1),
 **Influences per Vertex** (0: the body DNA's limit) and **Hide Body** (still exported). The meshes
 get an Armature modifier on the rig; the character's own meshes are left alone.
+**Penetration Report** (under Bind to Body): counts the selected meshes' vertices under the skin
+(the LOD 0 body and head meshes, hidden or not), at the current frame or over a frame range, and names the
+deepest one, its depth in mm and its frame. Vertices nearest an open edge of the skin are counted
+apart (ambiguous), and so are faces crossing the skin with no vertex under it. Optionally colours
+the meshes at the worst frame (`MFB Penetration`, left out of Export to Unreal). That attribute is a
+diagnostic: it stays the report's even painted over, so paint in an attribute of your own under another
+name; running the report with Colours off removes it. The frame and the pose are given back.
 
 ## Face Rig
 - **Face Board / Raw Attributes**: animate the board knobs, or the raw control attributes on
