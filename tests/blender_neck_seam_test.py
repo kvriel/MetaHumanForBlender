@@ -17,6 +17,11 @@ head vertex 1 cm up and 3 % wider, then Apply Neutral:
 The seam the checks expect is worked out here on its own: each head LOD's open boundary (edges of one face), paired
 vertex by vertex with the body LOD's boundary loop of the same size. Seam and joints are read back from the working
 copy written to disk.
+
+Apply Neutral never moves a joint the head shares with the body, even where the two files don't put it at the same
+place: the checks are that those joints don't move. A head and body exported together by MetaHuman Creator line up;
+the archetype's SKM_Face.dna and SKM_Body.dna (UE 5.7 to 5.9) don't (17 of the 27 shared joints off by up to
+3.54 cm). An [INFO] line says when the files don't line up.
 """
 import sys
 import traceback
@@ -158,8 +163,13 @@ try:
           len(seam) == sum(n.startswith("head_lod") for n in src_head.definition.mesh_names)
           and all(sizes.values()), str(sizes))
     hj, bj = joint_world(src_head), joint_world(src_body)
-    check("the source files: head and body share joints, at the same place",
-          len(shared) > 0 and all(np.allclose(hj[n], bj[n], atol=1e-6) for n in shared), f"{len(shared)} shared")
+    check("the source files: head and body share joints", len(shared) > 0, f"{len(shared)} shared")
+    off = {n: float(np.linalg.norm(hj[n] - bj[n])) * 100 for n in shared if not np.allclose(hj[n], bj[n], atol=1e-6)}
+    if off:                                         # the archetype's files; Apply Neutral leaves them as they are
+        worst = max(off, key=off.get)
+        print(f"[INFO] the source files don't line up: {len(off)} of the {len(shared)} joints the head shares with "
+              f"the body aren't at the body's place (up to {off[worst]:.2f} cm, {worst}); the checks below only "
+              f"check that they don't move")
 
     def character(name, **kw):
         res = assemble(AssembleOptions(head_dna=head_path, body_dna=body_path if kw.pop("body", True) else "",
@@ -228,8 +238,9 @@ try:
           f"max {max(v for n, v in moved.items() if n not in shared):.3f} cm")
     bones1 = bone_heads(a)
     check("A: nor do their bones", all(np.allclose(bones1[n], bones0[n], atol=1e-7) for n in shared if n in bones0))
-    check("A: the head DNA's shared joints still sit on the body DNA's",
-          all(np.allclose(joints1[n], joint_world(XU._body_dna(a))[n], atol=1e-6) for n in shared))
+    check("A: the head DNA's shared joints are still where the source head has them",
+          all(np.allclose(joints1[n], hj[n], atol=1e-6) for n in shared),
+          f"max {max(float(np.linalg.norm(joints1[n] - hj[n])) for n in shared) * 100:.2e} cm")
     check("A: the status says so", f"neck seam kept ({sizes['head_lod0_mesh']} vertices)" in st.status
           and "shared with the body kept" in st.status, st.status)
 
