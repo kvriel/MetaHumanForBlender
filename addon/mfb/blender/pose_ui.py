@@ -911,6 +911,9 @@ class MFB_OT_dna_upgrade(bpy.types.Operator):
     def execute(self, context):
         src = Path(self.filepath)
         dna = read_dna(src)
+        if tuple(dna.version) >= (2, 5):
+            self.report({"INFO"}, f"{src.name} is already version {dna.version[0]}.{dna.version[1]}: nothing to upgrade")
+            return {"CANCELLED"}
         out = src.with_name(f"{src.stem}_v25.dna")
         write_dna(dna, out, upgrade=True)
         self.report({"INFO"}, f"Wrote {out.name} (was {dna.version[0]}.{dna.version[1]})")
