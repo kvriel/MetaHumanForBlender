@@ -39,7 +39,8 @@ exactly what you get in Unreal.
 
 Pick a character from a gallery of your MetaHumans and click **Assemble**. In moments you have the
 complete character: head and body, skin and eye textures, every level of detail, and a rig that's
-ready to animate.
+ready to animate. Then dress it in your own clothes and hair: **Bind to Body** skins them to the rig
+with the body's weights.
 
 ![The Character Assembler: a gallery of MetaHumans by picture, and the assembled character standing in the viewport](docs/images/howto/assembler.jpg)
 

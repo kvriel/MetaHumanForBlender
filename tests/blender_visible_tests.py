@@ -43,6 +43,8 @@ SUITES = [
     ("LOD reach", "lod_reach_test.py", [TMPL]),
     ("Game LOD preview", "blender_game_lod_test.py", ["--", TMPL, str(OUT / "game_lod")]),
     ("Groom Exporter", "blender_groom_test.py", ["--", str(OUT / "groom")]),
+    ("Bind maths", "bind_core_test.py", []),
+    ("Bind to Body", "blender_bind_test.py", ["--", ARCH, str(OUT / "bind")]),
     ("Export to Unreal", "blender_export_test.py", ["--", ARCH, str(OUT / "ue_export")]),
 ]
 LOG = VIS / "results.txt"

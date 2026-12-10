@@ -16,6 +16,13 @@ Add-ons → MetaHuman for Blender** shows the version and environment checks, an
    collection), meshes, shape keys, skin weights, materials with wrinkle maps, the face board,
    eye aim controls, and live RigLogic for face and body (correctives and twist joints).
 
+**Bind to Body** (under Character Assembler): skins the selected meshes (clothes, hair,
+jewellery) to the rig with the body's weights, from the nearest point on the body. Options:
+**Copy From Head Too** (face joints; Combine Skeletons), **Hair** (none, a vertex group, or whole
+meshes) handed over to the `head` joint along a band from `neck_01` (0) to `head` (1),
+**Influences per Vertex** (0: the body DNA's limit) and **Hide Body** (still exported). The meshes
+get an Armature modifier on the rig; the character's own meshes are left alone.
+
 ## Face Rig
 - **Face Board / Raw Attributes**: animate the board knobs, or the raw control attributes on
   `FACIAL_C_FacialRoot` (the curves Unreal reads).
