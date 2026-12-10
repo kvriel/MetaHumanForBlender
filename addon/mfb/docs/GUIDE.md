@@ -10,6 +10,11 @@ preferences).
 1. **MetaHumans Directory**: the folder with your exported MetaHumans (MetaHuman Creator's
    Export to DCC: one sub-folder per character with `head.dna`, `body.dna`, `Maps` and a
    picture). The folder is remembered between sessions. A single character's folder works too.
+   DNA files with left-handed axes (Unreal's exports of an assembled MetaHuman: `left, down, front`)
+   are read as their right-handed mirror and written back left-handed, as are Unreal's Default
+   axes (`left, front, up`). A left-handed head works with a right-handed body. A file whose joint
+   rotations use another order than XYZ is refused, and so is a head whose neck joints have other
+   local axes than the body's (a head with Unreal's Default axes beside a MetaHuman body).
 2. Click a character in the grid (type in **Filter** to narrow it; the refresh button looks again).
 3. **Head**, **Body**, **Textures**, **Combine Skeletons** (off: two armatures, the head
    following the body).

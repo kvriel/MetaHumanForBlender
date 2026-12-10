@@ -2,7 +2,8 @@
 
 Every decoded layer is serialised from its data, so edits are saved. Layers or meshes
 that were not decoded are copied from their original bytes. Reading a file and writing
-it back unchanged gives a byte-identical file (see tests/dna_roundtrip.py).
+it back unchanged gives a byte-identical file (see tests/dna_roundtrip.py). A DNA read from a
+left-handed file is written left-handed again (handedness.py).
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .handedness import as_written
 from .reader import (DNA, Behavior, ConditionalTable, Definition, Descriptor, LODMapping, Mesh,
                      MLBehavior, RBFBehavior, RBFBehaviorExt, TwistSwingBehavior)
 
@@ -208,6 +210,12 @@ def _empty_layer(layer_id: str) -> bytes:
 
 
 def layer_bytes(dna: DNA, layer_id: str) -> bytes:
+    """One layer's bytes, as the file holds them."""
+    with as_written(dna):
+        return _layer_bytes(dna, layer_id)
+
+
+def _layer_bytes(dna: DNA, layer_id: str) -> bytes:
     o = _Out()
     if layer_id == "desc" and dna.descriptor:
         _descriptor(o, dna.descriptor)
@@ -237,17 +245,19 @@ def layer_bytes(dna: DNA, layer_id: str) -> bytes:
 
 
 def dna_bytes(dna: DNA, upgrade: bool = False) -> bytes:
-    """Serialise the whole file. upgrade=True writes file version 2.5 and adds any missing layers."""
+    """Serialise the whole file. upgrade=True raises an older file to version 2.5 (a newer one keeps its own) and
+    adds any missing layer of 2.5."""
     order = list(dna.layer_order)
     version = dna.version
     if upgrade:
-        version = LATEST
+        version = max(tuple(version), LATEST)
         present = {lid for lid, _ in order}
         for v in range(2, LATEST[1] + 1):
             for lid in LAYERS_FOR_VERSION[v]:
                 if lid not in present:
                     order.append((lid, LAYER_VERSIONS[lid]))
-    bodies = [layer_bytes(dna, lid) for lid, _ in order]
+    with as_written(dna):
+        bodies = [_layer_bytes(dna, lid) for lid, _ in order]
     header = 3 + 2 + 2 + 4 + 16 * len(order)
     out = _Out()
     out.b += b"DNA"; out.u16(version[0]); out.u16(version[1])
