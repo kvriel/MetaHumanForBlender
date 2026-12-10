@@ -5,6 +5,7 @@ show at once and survive saving the .blend. Export writes a final DNA.
 """
 from __future__ import annotations
 
+import copy
 import math
 import os
 import tempfile
@@ -18,6 +19,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Quaternion
 
 from ..core import dna_edit as E
+from ..core import normals as N
 from ..core import rbf as R
 from ..core.skeleton import euler_to_matrix
 from ..dna.reader import read_dna
@@ -812,7 +814,8 @@ class MFB_OT_pose_export(_PoseOp):
         if not path:
             self.report({"ERROR"}, "Set the Export DNA path first")
             return {"CANCELLED"}
-        out = dna
+        out = copy.copy(dna)                        # the meshes written below are this export's own, not the
+        out.meshes = list(dna.meshes)               # working DNA's: a Basis edit stays pending for Apply Neutral
         if st.selected_only:
             out = _selected_solver_on_original(arm, st, dna)
         if self.geometry:                           # the character's own meshes, shown and selected as before it
@@ -845,6 +848,25 @@ def _selected_solver_on_original(arm, st, dna):
     return original
 
 
+def unchanged_vertices(space, stored, co) -> np.ndarray:
+    """Which vertices' Blender coordinates `co` (float32) are still their stored DNA positions, converted as assembly
+    converts them, to 2 float32 steps: the rounding of converting there and back. A conversion's rounding is no edit,
+    and applying the same shape twice changes nothing the second time. A real move of 1 micrometre is still some 8
+    steps at 1.7 m."""
+    co = np.asarray(co, np.float32).reshape(-1, 3)
+    step = np.spacing(np.abs(co)).astype(np.float64)
+    return np.all(np.abs(space.points(stored) - co.astype(np.float64)) <= 2 * step, axis=1)
+
+
+def dna_positions(space, stored, converted, co) -> np.ndarray:
+    """The DNA positions to store (float32) for a mesh's Blender coordinates `co`, `converted` to DNA space: those
+    of the vertices that didn't move (unchanged_vertices) stay the stored ones exactly."""
+    out = np.asarray(converted, np.float64).copy()
+    same = unchanged_vertices(space, stored, co)
+    out[same] = np.asarray(stored, np.float64)[same]
+    return out.astype(np.float32)
+
+
 def export_geometry(context, arm, dna, selected_only=False) -> int:
     """Write each mesh's rest shape (from Blender, in DNA space) into the DNA's geometry."""
     space = rig.character_space(arm, dna)
@@ -860,14 +882,17 @@ def export_geometry(context, arm, dna, selected_only=False) -> int:
             continue
         if dna.meshes[mi] is None and full is not None:
             dna.meshes[mi] = full.meshes[mi]
-        mesh = dna.meshes[mi]
+        mesh = dna.meshes[mi] = copy.copy(dna.meshes[mi])     # a mesh of its own: another DNA may share the old
         basis = obj.data.shape_keys.key_blocks[0].data if obj.data.shape_keys else obj.data.vertices
         co = np.zeros(len(basis) * 3, np.float32)
         basis.foreach_get("co", co)
         if len(co) // 3 != len(mesh.positions):
             log(context, "WARNING", f"{obj.name}: vertex count changed, skipped")
             continue
-        mesh.positions = ((co.reshape(-1, 3) / space.s) @ space.C).astype(np.float32)   # inverse of Space.points
+        co = co.reshape(-1, 3)
+        converted = (co.astype(np.float64) / space.s) @ space.C           # inverse of Space.points
+        N.follow_mesh(mesh, dna_positions(space, mesh.positions, converted, co),
+                      skin=N.head_skin(dna.definition.mesh_names[mi]))      # the normals follow
         count += 1
     return count
 
