@@ -23,7 +23,7 @@ from ..core import normals as N
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
 from . import game_lod as G
-from . import build, pose_ui, rig
+from . import build, ctx, pose_ui, rig
 from .ctx import set_mode
 
 COLOURS = (("NONE", "None", "", "BLANK1", 0), ("RED", "Red", "", "COLORSET_01_VEC", 1),
@@ -223,6 +223,14 @@ def _set_raw(arm, values: dict[str, float]) -> None:
         st.status = _preview_status(G.preview_lod(arm), G.built_count(arm), True)
 
 
+def _show_raw(arm, values: dict[str, float]) -> None:
+    """_set_raw for a face the user is shown (Preview Selected, Neutral, a bookmark): _set_raw evaluates it already,
+    so nothing else would ask the 3D Viewports to redraw, and they could keep showing the face as it was (#33).
+    Operators that pose the face only to measure it call _set_raw alone."""
+    _set_raw(arm, values)
+    ctx.redraw_3d_views()
+
+
 def _expression_values(arm, graph, control) -> dict[str, float]:
     """The raw attributes that pose an expression: its raw controls at 1, through nested correctives. For one an RBF
     pose or ML control also drives (X.raw_inputs gives None), only the raw controls among its inputs."""
@@ -348,6 +356,14 @@ class MFB_ExprState(bpy.types.PropertyGroup):
     source_mesh: PointerProperty(type=bpy.types.Object, name="Mesh", poll=lambda s, o: o.type == "MESH",
                                  description="A mesh with the head's LOD 0 topology, for Apply From Mesh or "
                                              "Neutral From Mesh: a scan wrapped to the head, another sculpt...")
+    fit_reference: PointerProperty(type=bpy.types.Object, name="Reference", poll=lambda s, o: o.type == "MESH",
+                                   description="Fit Report: the mesh to measure the head against, any topology "
+                                               "(a head conformed elsewhere, a scan...)")
+    fit_colours: BoolProperty(name="Colour the Head", default=True,
+                              description="Fit Report: show the distances on the head, in its MFB Fit Distance "
+                                          "colour attribute (Viewport Shading > Color > Attribute)")
+    fit_full_mm: FloatProperty(name="Red At (mm)", default=10.0, min=0.1, soft_max=50.0,
+                               description="Fit Report: the distance shown in red; 0 mm is blue")
     source_collection: PointerProperty(type=bpy.types.Collection, name="Collection",
                                        description="Meshes named <expression> or SCULPT_<expression>, for "
                                                    "Apply Collection")
@@ -416,9 +432,20 @@ class MFB_OT_expr_preview(_ExprOp):
 
     def execute(self, context):
         arm = _arm(context)
+        if _held(self, arm):
+            return {"CANCELLED"}
         e = _current(context)
-        _set_raw(arm, _expression_values(arm, _graph(arm), e.control) if e else {})
+        _show_raw(arm, _expression_values(arm, _graph(arm), e.control) if e else {})
         return {"FINISHED"}
+
+
+def _held(op, arm) -> bool:
+    """True, with an error reported, while the Pose Editor holds the head: its rig doesn't run then, so a preview
+    would leave the face as it is."""
+    if arm.get(rig.PROP_EDITING) == "head":
+        op.report({"ERROR"}, "Finish editing the pose in the Pose Editor first")
+        return True
+    return False
 
 
 class MFB_OT_expr_neutral(_ExprOp):
@@ -427,7 +454,10 @@ class MFB_OT_expr_neutral(_ExprOp):
     bl_label = "Neutral"
 
     def execute(self, context):
-        _set_raw(_arm(context), {})
+        arm = _arm(context)
+        if _held(self, arm):
+            return {"CANCELLED"}
+        _show_raw(arm, {})
         return {"FINISHED"}
 
 
@@ -1446,7 +1476,7 @@ class MFB_OT_expr_bookmark(_ExprOp):
             b.name = st.bookmark_name or f"Bookmark {len(st.bookmarks)}"
             b.values = json.dumps({a: float(root[a]) for a in rt.raw_attrs if "_q" not in a and root.get(a, 0)})
         elif self.action == "APPLY" and st.bookmarks:
-            _set_raw(arm, json.loads(st.bookmarks[st.bookmark_index].values))
+            _show_raw(arm, json.loads(st.bookmarks[st.bookmark_index].values))
         elif self.action == "REMOVE" and st.bookmarks:
             st.bookmarks.remove(st.bookmark_index)
             st.bookmark_index = max(0, st.bookmark_index - 1)
@@ -1694,6 +1724,16 @@ class MFB_PT_expression(bpy.types.Panel):
             row = layout.row(align=True)
             row.prop(st, "source_mesh", text="")
             row.operator("mfb.expr_neutral_from_mesh", icon="MESH_DATA")
+            box = layout.box()
+            row = box.row(align=True)
+            row.prop(st, "fit_reference", text="")
+            row.operator("mfb.expr_fit_report", icon="DRIVER_DISTANCE")
+            row = box.row(align=True)
+            row.prop(st, "fit_colours")
+            sub = row.row(align=True)
+            sub.active = st.fit_colours
+            sub.prop(st, "fit_full_mm")
+            box.operator("mfb.expr_fit_region", icon="GROUP_VERTEX")
         elif st.mode == "SKIN":
             layout.label(text="Weight-paint the head (and selected meshes), then:")
             layout.operator("mfb.expr_apply_skin", icon="MOD_VERTEX_WEIGHT")
