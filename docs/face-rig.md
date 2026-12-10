@@ -110,5 +110,9 @@ Rendered view).
   down.
 - **You see two rigs in the panel.** With **Combine Skeletons** off, the body rig is listed too;
   use the buttons on the head rig's row.
+- **Dark marks along the eyelid crease when the eyes close, or in the corners of the mouth.** The
+  character was assembled with version 1.0.7 or earlier, which kept every normal of the DNA, some of
+  which point into the skin when the face folds. Assemble the character again: the head now keeps
+  the DNA's normals only where they lie close to the surface.
 
 To bring the animation into Unreal, see [Export to Unreal](export-to-unreal.md).

@@ -37,6 +37,8 @@ get an Armature modifier on the rig; the character's own meshes are left alone.
   thickness, roll, corner sharpness, push/pull, teeth, lip shift, lips towards teeth and the mouth
   corners. Each frame shows how far its knob can move.
 - **Eyes Look at Aim**, **Board/Aim Follows Head**, **Key Face**, **Reset Face**.
+- Dark marks along the eyelid crease when the eyes close: assemble the character again. Characters
+  assembled with 1.0.7 or earlier keep normals of the DNA that point into the skin when the face folds.
 
 ## Expression Editor
 - **Neutral Pose**: edit or sculpt the head's Basis, then **Apply Neutral**. Joints follow

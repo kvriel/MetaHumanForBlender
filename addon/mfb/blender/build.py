@@ -8,6 +8,7 @@ import numpy as np
 from mathutils import Matrix
 
 from .ctx import set_mode
+from ..core import normals as N
 from ..core.skeleton import local_matrices, world_matrices
 from ..core.space import Space
 from ..dna.reader import DNA
@@ -210,8 +211,10 @@ def build_mesh(dna: DNA, space: Space, mesh_index: int, collection: bpy.types.Co
 
     me.polygons.foreach_set("use_smooth", np.ones(len(sizes), dtype=bool))
     if opts.normals and len(src.normals):
-        loop_normals = space.directions(src.normals[src.layout_normals[corner_layout]])
-        me.normals_split_custom_set(loop_normals.astype(np.float32).tolist())
+        loop_normals = space.directions(src.normals[src.layout_normals[corner_layout]]).astype(np.float32)
+        if N.head_skin(name):
+            loop_normals = _skin_normals(src, corner_layout, loop_normals, _corner_normals(me))
+        me.normals_split_custom_set(loop_normals.tolist())
     me.validate(clean_customdata=False)
 
     obj = bpy.data.objects.new(name, me)
@@ -229,6 +232,65 @@ def build_mesh(dna: DNA, space: Space, mesh_index: int, collection: bpy.types.Co
     if opts.blend_shapes and src.blend_shapes:
         _apply_blend_shapes(obj, src, space, d.blend_shape_channel_names, positions)
     return obj
+
+
+def _corner_normals(me) -> np.ndarray:
+    out = np.zeros(len(me.loops) * 3, np.float32)
+    me.corner_normals.foreach_get("vector", out)
+    return out.reshape(-1, 3)
+
+
+def _skin_normals(src, corner_layout, loop_normals, computed):
+    """The head's custom normals: the DNA's where they can follow the face's shapes, a zero vector (Blender's own
+    normal, `computed` per corner) where they can't (core.normals explains which). A zero vector means Blender's own
+    only on a mesh with no custom normals yet: on one that has them, normals_split_custom_set keeps the old one."""
+    n = len(src.positions)
+    anyway = (N.open_vertices(n, src.layout_positions, src.faces)
+              | N.split_vertices(n, src.layout_positions, src.layout_normals, src.faces, src.normals))
+    keep = N.keep_stored(loop_normals, computed, anyway[src.layout_positions[corner_layout]])
+    out = loop_normals.copy()
+    out[~keep] = 0.0
+    return out
+
+
+def _clear_custom_normals(obj) -> None:
+    """Remove a mesh's custom normals. Recent Blender versions keep them in the "custom_normal" attribute; older ones
+    (4.2) in a layer of their own, which only the operator clears (zero vectors would keep the old normals)."""
+    me = obj.data
+    if "custom_normal" in me.attributes:
+        me.attributes.remove(me.attributes["custom_normal"])
+    else:
+        with bpy.context.temp_override(object=obj, active_object=obj, mesh=me):   # the operator reads "mesh" first
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
+    me.update()
+    if me.has_custom_normals:
+        raise RuntimeError(f"{obj.name}: its custom normals could not be cleared")
+
+
+def refresh_skin_normals(obj, src, space) -> bool:
+    """Set a head mesh's custom normals again from its DNA mesh `src`, as assembling it would, at the shape of its
+    Basis (after the neutral changed): its vertices are put at the Basis first, as leaving Edit Mode would, so the
+    normals are set against that shape. A mesh without custom normals (cleared on purpose) is left without. False,
+    changing nothing, when the mesh's corners aren't the DNA mesh's."""
+    me = obj.data
+    if not me.has_custom_normals:
+        return True
+    corner_layout = np.concatenate(src.faces) if src.faces else np.zeros(0, np.uint32)
+    if not len(src.normals) or len(corner_layout) != len(me.loops) or len(src.positions) != len(me.vertices):
+        return False
+    corner_verts = np.zeros(len(me.loops), np.int32)
+    me.loops.foreach_get("vertex_index", corner_verts)
+    if not np.array_equal(corner_verts, src.layout_positions[corner_layout]):
+        return False
+    if me.shape_keys:
+        co = np.zeros(len(me.vertices) * 3, np.float32)
+        me.shape_keys.key_blocks[0].data.foreach_get("co", co)
+        me.vertices.foreach_set("co", co)
+    _clear_custom_normals(obj)
+    loop_normals = space.directions(src.normals[src.layout_normals[corner_layout]]).astype(np.float32)
+    me.normals_split_custom_set(_skin_normals(src, corner_layout, loop_normals, _corner_normals(me)).tolist())
+    me.update()
+    return True
 
 
 def _apply_skin(obj, src, joint_names) -> None:

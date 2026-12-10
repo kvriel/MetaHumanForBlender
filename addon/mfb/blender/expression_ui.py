@@ -19,10 +19,11 @@ from mathutils import kdtree
 
 from ..core import dna_edit as E
 from ..core import expression as X
+from ..core import normals as N
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
 from . import game_lod as G
-from . import pose_ui, rig
+from . import build, pose_ui, rig
 from .ctx import set_mode
 
 COLOURS = (("NONE", "None", "", "BLANK1", 0), ("RED", "Red", "", "COLORSET_01_VEC", 1),
@@ -1217,7 +1218,9 @@ def _apply_neutral(op, context, head_geometry: _Geometry | None = None):
             raise _Refused(why)
         _end_game_preview(op, arm)
         space = _space(arm, old_dna)
-        new = _to_dna(space, _basis_coords(head))
+        basis = _basis_coords(head)
+        stored = old_dna.meshes[mi].positions
+        new = pose_ui.dna_positions(space, stored, _to_dna(space, basis), basis).astype(np.float64)
         old = old_dna.meshes[mi].positions.astype(np.float64)
         disp = new - old
         if np.abs(disp).max() < 1e-6:
@@ -1227,7 +1230,7 @@ def _apply_neutral(op, context, head_geometry: _Geometry | None = None):
         msg = [f"neutral moved up to {np.abs(disp).max():.2f} cm"]
         lods = _lod_meshes(arm, dna, mi) if st.transfer_lods else {}
         lower = _Geometry([o for o in lods.values() if o is not None])
-        dna.meshes[mi].positions = new.astype(np.float32)
+        N.follow_mesh(dna.meshes[mi], new, skin=N.head_skin(dna.definition.mesh_names[mi]))      # normals follow
         if st.transfer_lods:
             n = _transfer_to_lods(arm, dna, lods, old, disp)
             msg.append(f"{n} lower LODs updated")
@@ -1247,7 +1250,21 @@ def _apply_neutral(op, context, head_geometry: _Geometry | None = None):
                bones and (lambda: _put_bones(arm, bones)),
                head_geometry and head_geometry.restore])
         raise
+    _refresh_normals(op, dna, space, {mi: head, **lods})
     return {"FINISHED"}
+
+
+def _refresh_normals(op, dna, space, objects) -> None:
+    """Give the reshaped head meshes ({mesh index: object or None}) the normals assembling the new DNA would: the
+    custom normals Blender carried along may have drifted from the DNA's (at the neck, from the body's)."""
+    for k, obj in objects.items():
+        if obj is None or not N.head_skin(dna.definition.mesh_names[k]):
+            continue
+        try:
+            if not build.refresh_skin_normals(obj, dna.meshes[k], space):
+                op.report({"WARNING"}, f"{obj.name}: its corners aren't its DNA mesh's, normals left as they were")
+        except Exception as exc:                      # the neutral is saved; the normals are only what Blender shows
+            op.report({"WARNING"}, f"{obj.name}: normals not refreshed ({exc})")
 
 
 def _lod_meshes(arm, dna, mi) -> dict[int, object]:
@@ -1292,7 +1309,7 @@ def _transfer_to_lods(arm, dna, lods: dict[int, object], lod0_rest, disp) -> int
     for k, obj in lods.items():
         m = dna.meshes[k]
         moved = X.lod_transfer(lod0_rest, disp, m.positions.astype(np.float64), nearest=nearest)
-        m.positions = (m.positions + moved).astype(np.float32)
+        N.follow_mesh(m, m.positions + moved, skin=N.head_skin(dna.definition.mesh_names[k]))
         if obj is not None:
             co = _to_blender(space, m.positions).astype(np.float32)
             shift = co - _basis_coords(obj).astype(np.float32)
