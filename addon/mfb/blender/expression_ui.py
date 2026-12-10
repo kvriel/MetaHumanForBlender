@@ -23,7 +23,7 @@ from ..core import normals as N
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
 from . import game_lod as G
-from . import build, pose_ui, rig
+from . import build, ctx, pose_ui, rig
 from .ctx import set_mode
 
 COLOURS = (("NONE", "None", "", "BLANK1", 0), ("RED", "Red", "", "COLORSET_01_VEC", 1),
@@ -223,6 +223,14 @@ def _set_raw(arm, values: dict[str, float]) -> None:
         st.status = _preview_status(G.preview_lod(arm), G.built_count(arm), True)
 
 
+def _show_raw(arm, values: dict[str, float]) -> None:
+    """_set_raw for a face the user is shown (Preview Selected, Neutral, a bookmark): _set_raw evaluates it already,
+    so nothing else would ask the 3D Viewports to redraw, and they could keep showing the face as it was (#33).
+    Operators that pose the face only to measure it call _set_raw alone."""
+    _set_raw(arm, values)
+    ctx.redraw_3d_views()
+
+
 def _expression_values(arm, graph, control) -> dict[str, float]:
     """The raw attributes that pose an expression: its raw controls at 1, through nested correctives. For one an RBF
     pose or ML control also drives (X.raw_inputs gives None), only the raw controls among its inputs."""
@@ -416,9 +424,20 @@ class MFB_OT_expr_preview(_ExprOp):
 
     def execute(self, context):
         arm = _arm(context)
+        if _held(self, arm):
+            return {"CANCELLED"}
         e = _current(context)
-        _set_raw(arm, _expression_values(arm, _graph(arm), e.control) if e else {})
+        _show_raw(arm, _expression_values(arm, _graph(arm), e.control) if e else {})
         return {"FINISHED"}
+
+
+def _held(op, arm) -> bool:
+    """True, with an error reported, while the Pose Editor holds the head: its rig doesn't run then, so a preview
+    would leave the face as it is."""
+    if arm.get(rig.PROP_EDITING) == "head":
+        op.report({"ERROR"}, "Finish editing the pose in the Pose Editor first")
+        return True
+    return False
 
 
 class MFB_OT_expr_neutral(_ExprOp):
@@ -427,7 +446,10 @@ class MFB_OT_expr_neutral(_ExprOp):
     bl_label = "Neutral"
 
     def execute(self, context):
-        _set_raw(_arm(context), {})
+        arm = _arm(context)
+        if _held(self, arm):
+            return {"CANCELLED"}
+        _show_raw(arm, {})
         return {"FINISHED"}
 
 
@@ -1446,7 +1468,7 @@ class MFB_OT_expr_bookmark(_ExprOp):
             b.name = st.bookmark_name or f"Bookmark {len(st.bookmarks)}"
             b.values = json.dumps({a: float(root[a]) for a in rt.raw_attrs if "_q" not in a and root.get(a, 0)})
         elif self.action == "APPLY" and st.bookmarks:
-            _set_raw(arm, json.loads(st.bookmarks[st.bookmark_index].values))
+            _show_raw(arm, json.loads(st.bookmarks[st.bookmark_index].values))
         elif self.action == "REMOVE" and st.bookmarks:
             st.bookmarks.remove(st.bookmark_index)
             st.bookmark_index = max(0, st.bookmark_index - 1)
