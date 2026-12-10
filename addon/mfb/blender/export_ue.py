@@ -14,7 +14,7 @@ import shutil
 from pathlib import Path
 
 import bpy
-from bpy.props import BoolProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
@@ -52,7 +52,148 @@ def _shape_names(obj, cache: dict) -> dict[str, str]:
             for key, ch in channels.items() if 0 <= ch < len(d.blend_shape_channel_names)}
 
 
-def export_character_fbx(path: Path, armature, meshes) -> None:
+_ASSEMBLED = {"head", "body", "combined"}   # mfb_role of the armatures the Character Assembler builds
+
+
+def is_character_rig(obj) -> bool:
+    """An armature the Character Assembler built, live rig or not (Face Board or Body Rig off leaves mfb_rig unset)."""
+    from .build import PROP_ROLE
+    return (obj is not None and obj.type == "ARMATURE"
+            and (bool(obj.get(rig.PROP_RIG)) or obj.get(PROP_ROLE) in _ASSEMBLED))
+
+
+def _armatures(obj) -> list:
+    """The mesh's Armature modifiers that deform it: on in the viewport or in renders (as Bind to Body counts them)."""
+    return [m for m in obj.modifiers if m.type == "ARMATURE" and (m.show_viewport or m.show_render)]
+
+
+def _binding(obj, armature, strict: bool = False) -> list:
+    """The Armature modifiers the export points at the exported skeleton: those on the rig that deform the mesh.
+    Unless strict, a mesh with none of those keeps every one that deforms it with some armature (a script may pass
+    a prepared copy of the rig with meshes still bound to the original). Export to Unreal is strict: a mesh
+    deformed by another rig, or by none, isn't skinned to this one. export_character_fbx drops the mesh copy's
+    other Armature modifiers."""
+    active = _armatures(obj)
+    on_rig = [m for m in active if m.object == armature]
+    if on_rig or strict:
+        return on_rig
+    return [m for m in active if m.object is not None]
+
+
+def skinned(obj, armature, strict: bool = False) -> bool:
+    """True if the FBX will skin the mesh to the rig: a modifier the export binds uses vertex groups, and some
+    vertex has weight in a group named after a bone. Bone envelopes don't go into the FBX."""
+    if not any(m.use_vertex_groups for m in _binding(obj, armature, strict)):
+        return False
+    bones = armature.data.bones
+    groups = {vg.index for vg in obj.vertex_groups if vg.name in bones}
+    return bool(groups) and any(g.group in groups and g.weight > 0 for v in obj.data.vertices for g in v.groups)
+
+
+def uses_envelopes(obj, armature, strict: bool = False) -> bool:
+    """True if a modifier the export binds deforms the mesh by bone envelopes, which the FBX can't carry."""
+    return any(m.use_bone_envelopes for m in _binding(obj, armature, strict))
+
+
+def _rigs_of(obj) -> set:
+    """The assembled rigs that deform a mesh (its parent and its Armature modifiers' objects), or the rig itself."""
+    if is_character_rig(obj):
+        return {obj}
+    if obj.type != "MESH":
+        return set()
+    found = {m.object for m in _armatures(obj) if is_character_rig(m.object)}
+    if is_character_rig(obj.parent):
+        found.add(obj.parent)
+    return found
+
+
+def export_meshes(armature, scene, selected=None) -> tuple[list, list]:
+    """The meshes Export to Unreal writes with a rig, and the selected meshes it leaves out.
+
+    The rig's mesh children, and the meshes of the scene that an Armature modifier (on in the viewport or in
+    renders) deforms with the rig (clothes bound to it but parented elsewhere, or not at all), whatever the
+    objects' visibility; never the meshes
+    the Game LOD preview builds. With selected (a list of objects), only those of them; the selected meshes
+    the rig doesn't deform are returned second, so the caller can name them.
+    """
+    def eligible(o):
+        return o.type == "MESH" and not o.get(game_lod.PROP_BUILT)
+    meshes = [o for o in armature.children if eligible(o)]
+    seen = set(meshes)
+    for o in scene.objects:
+        if o not in seen and eligible(o) and any(m.object == armature for m in _armatures(o)):
+            meshes.append(o)
+            seen.add(o)
+    if selected is None:
+        return meshes, []
+    picked = {o for o in selected if o.type == "MESH"}
+    return [o for o in meshes if o in picked], sorted((o for o in picked if o not in seen), key=lambda o: o.name)
+
+
+def body_dna_path(armature) -> str:
+    """The rig's body DNA: the one its body rig runs (the Pose Editor's working copy once edited), else the one a
+    body or combined skeleton was assembled from. "" if it has none."""
+    from .build import PROP_DNA_PATH, PROP_ROLE
+    path = armature.get(rig.PROP_BODY_DNA)
+    if not path and armature.get(PROP_ROLE) in ("body", "combined"):
+        path = armature.get(PROP_DNA_PATH)
+    return str(path or "")
+
+
+def body_joints(armature) -> list[str]:
+    """The joints of the character's body DNA, in its order, for a Body Only export.
+
+    Raises ValueError when the rig has no body DNA, the file can't be read, the rig lacks one of its joints,
+    or parents one differently.
+    """
+    path = body_dna_path(armature)
+    if not path:
+        raise ValueError(f"{armature.name} has no body DNA: Body Only needs a character assembled with a body")
+    try:
+        d = read_dna(path, geometry=False, blend_shapes=False).definition
+    except OSError as exc:
+        raise ValueError(f"Can't read {armature.name}'s body DNA {path} ({exc.strerror or exc})") from exc
+    bones = armature.data.bones
+    missing = [n for n in d.joint_names if n not in bones]
+    if missing:
+        raise ValueError(f"{armature.name} lacks {len(missing)} joints of its body DNA ({', '.join(missing[:3])})")
+    for i, n in enumerate(d.joint_names):
+        p = int(d.joint_parents[i])
+        want = None if p == i else d.joint_names[p]
+        parent = bones[n].parent
+        got = parent.name if parent else None
+        if got != want:
+            raise ValueError(f"In {armature.name}, {n}'s parent is {got}, not {want} as in its body DNA")
+    return list(d.joint_names)
+
+
+def _with_parents(armature, joints) -> set:
+    """The joints and every bone above them: what the FBX exporter writes when these are the deform bones."""
+    bones = armature.data.bones
+    out = set()
+    for n in joints:
+        b = bones.get(n)
+        while b is not None and b.name not in out:
+            out.add(b.name)
+            b = b.parent
+    return out
+
+
+def lost_weights(obj, armature, joints) -> int:
+    """How many vertices of a mesh have weight on the rig's bones, but none on these joints or the bones above
+    them (which the export keeps too)."""
+    bones, joints = armature.data.bones, _with_parents(armature, joints)
+    deform = {vg.index for vg in obj.vertex_groups if vg.name in bones}
+    keep = {vg.index for vg in obj.vertex_groups if vg.name in joints}
+    count = 0
+    for v in obj.data.vertices:
+        weighted = [g.group for g in v.groups if g.weight > 0 and g.group in deform]
+        if weighted and not any(g in keep for g in weighted):
+            count += 1
+    return count
+
+
+def export_character_fbx(path: Path, armature, meshes, joints=None, *, strict: bool = False) -> dict[str, int]:
     """Write the character as Unreal expects it: data in centimetres, no scale on any node, and the
     armature node named "Armature" (Unreal's FBX importers drop that wrapper, so the DNA's own root
     joint becomes the root bone). Works on temporary copies, so the scene is left untouched.
@@ -60,7 +201,23 @@ def export_character_fbx(path: Path, armature, meshes) -> None:
     Shape keys from DNA blend shapes become morph targets named "<mesh>__<channel>", the names
     Unreal's RigLogic looks for. Many are longer than Blender's 63-byte limit, so the copies get
     short placeholder names and the full names are written into the FBX file afterwards.
+
+    joints: None writes every bone. A list of joint names (body_joints() for the body skeleton) writes only
+    those, with their parents: weights on other bones are left out. Returns {mesh name: vertices that lose all
+    their weights that way}, for the meshes the FBX skins that lose any.
+
+    strict: skin each mesh only through its Armature modifiers on this rig (what Export to Unreal does). Without it,
+    a mesh with none keeps its other Armature modifiers, pointed at this rig: a script can pass a prepared copy of
+    the rig with the meshes still bound to the original.
+
+    Scripted exports may rely on this signature and on export_meshes() and body_joints().
     """
+    meshes = list(meshes)                    # read twice below: an iterator would be spent by the first pass
+    joints = None if joints is None else list(joints)
+    lost = {}
+    if joints is not None:
+        # only meshes the FBX skins: an unskinned one loses its weights with every skeleton
+        lost = {m.name: n for m in meshes if skinned(m, armature, strict) and (n := lost_weights(m, armature, joints))}
     from ..core.fbx_names import rename_objects
     dna_cache: dict = {}
     full_names: dict[str, str] = {}
@@ -82,16 +239,22 @@ def export_character_fbx(path: Path, armature, meshes) -> None:
         arm.data = armature.data.copy()
         datas.append(arm.data)
         arm.animation_data_clear()
+        arm.constraints.clear()                                      # placed below, as the rig stands
         for pb in arm.pose.bones:                                    # rest pose, no live-rig constraints
             for c in list(pb.constraints):
                 pb.constraints.remove(c)
             pb.matrix_basis = Matrix()
         arm.data.transform(scale)
+        arm_unscaled = Matrix.LocRotScale(armature.matrix_world.translation, armature.matrix_world.to_quaternion(), None)
         arm.matrix_world = Matrix.LocRotScale(armature.matrix_world.translation * cm_per_unit,
                                               armature.matrix_world.to_quaternion(), None)
         arm.name = "Armature"
         for key in list(arm.keys()):
             del arm[key]
+        if joints is not None:
+            keep = set(joints)
+            for b in arm.data.bones:   # the FBX exporter writes deform bones and their parents only
+                b.use_deform = b.name in keep
         coll.objects.link(arm)
         copies.append(arm)
         for src in meshes:
@@ -107,14 +270,27 @@ def export_character_fbx(path: Path, armature, meshes) -> None:
                         placeholder = f"mfbmorph{len(full_names):05d}"
                         full_names[placeholder] = names[kb.name]
                         kb.name = placeholder
-            ob.data.transform(src.matrix_world @ Matrix(), shape_keys=True)    # bake object transform
+            # bake the object transform, in the rig's space without its scale, as the armature copy is: a mesh fitted
+            # to a scaled rig stays on its bones
+            try:
+                to_rig = armature.matrix_world.inverted()
+            except ValueError:   # a rig scaled to nothing: the world transform as is
+                to_rig = arm_unscaled.inverted()
+            ob.data.transform(arm_unscaled @ to_rig @ src.matrix_world, shape_keys=True)
             ob.data.transform(scale, shape_keys=True)
             ob.parent = arm
             ob.matrix_parent_inverse = arm.matrix_world.inverted()
             ob.matrix_basis = Matrix()
-            for m in ob.modifiers:
+            # the copy keeps only the modifiers _binding() names, pointed at the exported skeleton: the FBX exporter
+            # skins a mesh to any Armature modifier on it, on or off
+            bound = {m.name for m in _binding(src, armature, strict)}
+            for m in list(ob.modifiers):
                 if m.type == "ARMATURE":
-                    m.object = arm
+                    if m.name in bound:
+                        m.object = arm
+                    else:
+                        ob.modifiers.remove(m)
+            ob.constraints.clear()             # src.matrix_world, baked above, already holds what they do
             coll.objects.link(ob)
             copies.append(ob)
         bpy.context.view_layer.update()
@@ -125,7 +301,8 @@ def export_character_fbx(path: Path, armature, meshes) -> None:
             bpy.ops.export_scene.fbx(filepath=str(path), use_selection=True, object_types={"ARMATURE", "MESH"},
                                      apply_unit_scale=True, global_scale=1.0, apply_scale_options="FBX_SCALE_NONE",
                                      add_leaf_bones=False, primary_bone_axis="Y", secondary_bone_axis="X",
-                                     use_armature_deform_only=False, mesh_smooth_type="FACE", bake_anim=False,
+                                     use_armature_deform_only=joints is not None, mesh_smooth_type="FACE",
+                                     bake_anim=False,
                                      use_mesh_modifiers=False)
         if full_names:
             rename_objects(path, full_names)
@@ -138,6 +315,7 @@ def export_character_fbx(path: Path, armature, meshes) -> None:
         bpy.data.collections.remove(coll)
         if taken is not None:
             taken.name = "Armature"
+    return lost
 
 
 FACE_CURVES_FORMAT = "mfb_face_curves"   # ue/mfb_import_face_curves.py FORMAT
@@ -183,6 +361,16 @@ class MFB_OT_export_unreal(bpy.types.Operator):
         description="Bake the face animation to <name>_face_curves.json, and copy mfb_import_face_curves.py, "
                     "the Unreal Editor script that adds it to an Animation Sequence")
     dna: BoolProperty(name="DNA Files", default=True)
+    selected_only: BoolProperty(
+        name="Selected Meshes Only",
+        description="Write only the selected meshes the rig deforms in the character FBX. With no head mesh "
+                    "among them, the head DNA and the face curves are left out")
+    skeleton: EnumProperty(
+        name="Skeleton",
+        items=(("FULL", "Full", "Every bone of the rig, face joints included"),
+               ("BODY", "Body Only", "The joints of the body DNA, for clothes that follow the body in Unreal "
+                                     "(metahuman_base_skel)")),
+        default="FULL")
     # -1: the scene's start or end; the minimum, so no other negative value stands for it
     frame_start: IntProperty(name="Start", default=-1, min=-1)
     frame_end: IntProperty(name="End", default=-1, min=-1)
@@ -191,13 +379,48 @@ class MFB_OT_export_unreal(bpy.types.Operator):
         context.window_manager.fileselect_add(self)
         return {"RUNNING_MODAL"}
 
+    def _rig(self, selected):
+        """The rig named, else the one the selection belongs to (Selected Meshes Only), else the first by name.
+        Returns (rig, error)."""
+        arm = bpy.data.objects.get(self.armature) if self.armature else None
+        if arm is not None:
+            return arm, ""
+        if self.selected_only and self.character:
+            rigs = set().union(set(), *(_rigs_of(o) for o in selected))
+            if len(rigs) > 1:
+                names = ", ".join(sorted(o.name for o in rigs))
+                return None, f"The selection belongs to several characters ({names}): select one character's meshes"
+            if rigs:
+                return rigs.pop(), ""
+        return next((o for o in bpy.data.objects if is_character_rig(o)), None), ""
+
     def execute(self, context):
-        arm = bpy.data.objects.get(self.armature) or next(
-            (o for o in bpy.data.objects if o.type == "ARMATURE" and o.get(rig.PROP_RIG)), None)
+        # every check comes before the first file is written, so a refused export writes nothing
+        # the context's selection, so a script can pass its own with temp_override(selected_objects=...)
+        selected = list(context.selected_objects or []) if self.selected_only else None
+        arm, error = self._rig(selected or [])
+        if error:
+            self.report({"ERROR"}, error)
+            return {"CANCELLED"}
         if arm is None:
             self.report({"ERROR"}, "No assembled character found")
             return {"CANCELLED"}
-        curves = self.animation and bool(arm.get("mfb_head_dna"))
+        meshes, skipped = export_meshes(arm, context.scene, selected) if self.character else ([], [])
+        joints = None
+        if self.character:
+            if self.selected_only and not meshes:
+                self.report({"ERROR"}, f"No selected mesh is deformed by {arm.name}: nothing was exported")
+                return {"CANCELLED"}
+            if self.skeleton == "BODY":
+                try:
+                    joints = body_joints(arm)
+                except ValueError as exc:
+                    self.report({"ERROR"}, f"{exc}: nothing was exported")
+                    return {"CANCELLED"}
+        from .build import PROP_ROLE
+        # without a head mesh in the FBX, the head DNA and the face curves have nothing to drive
+        head = not self.character or any(m.get(PROP_ROLE) == "head" for m in meshes)
+        curves = self.animation and bool(arm.get("mfb_head_dna")) and head
         if curves:
             scene = context.scene
             fs = self.frame_start if self.frame_start >= 0 else scene.frame_start
@@ -211,14 +434,15 @@ class MFB_OT_export_unreal(bpy.types.Operator):
         written = []
         if self.dna:
             for kind, prop in (("head", "mfb_head_dna"), ("body", rig.PROP_BODY_DNA)):
-                if arm.get(prop):
+                src = body_dna_path(arm) if kind == "body" else arm.get(prop)
+                if src and (kind == "body" or head):
                     p = out / f"{name}_{kind}.dna"
-                    write_dna(read_dna(arm[prop]), p)
+                    write_dna(read_dna(src), p)
                     written.append(p.name)
-        meshes = [o for o in arm.children if o.type == "MESH" and not o.get(game_lod.PROP_BUILT)]
+        lost = {}
         if self.character:
             p = out / f"{name}.fbx"
-            export_character_fbx(p, arm, meshes)
+            lost = export_character_fbx(p, arm, meshes, joints, strict=True)
             written.append(p.name)
         if curves:
             data = bake_face_curves(arm, fs, fe)
@@ -226,6 +450,19 @@ class MFB_OT_export_unreal(bpy.types.Operator):
             p.write_text(json.dumps(data), encoding="utf-8")
             shutil.copy(UE_SCRIPT, out / UE_SCRIPT.name)
             written += [p.name, UE_SCRIPT.name]
+        bare = [m.name for m in meshes if not skinned(m, arm, strict=True)]
+        if bare:
+            self.report({"WARNING"}, f"Written without skin weights (no Armature modifier on {arm.name} using vertex "
+                                     f"groups, or no weight on its bones): {', '.join(bare)}")
+        envelopes = [m.name for m in meshes if uses_envelopes(m, arm, strict=True)]
+        if envelopes:
+            self.report({"WARNING"}, f"Bone envelopes don't go into the FBX, only vertex group weights: "
+                                     f"{', '.join(envelopes)}")
+        if skipped:
+            self.report({"WARNING"}, f"Left out, not deformed by {arm.name}: {', '.join(o.name for o in skipped)}")
+        if lost:
+            detail = ", ".join(f"{n} ({c})" for n, c in lost.items())
+            self.report({"WARNING"}, f"Vertices left without weights on the body skeleton: {detail}")
         self.report({"INFO"}, f"Wrote {', '.join(written)} to {out}")
         return {"FINISHED"}
 

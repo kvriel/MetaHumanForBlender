@@ -91,6 +91,14 @@ that is longer than Blender allows for shape key names. Unreal leaves out morph 
 vertex by more than a fraction of a millimetre. RigLogic follows the mesh's display LOD: the template head has blend shapes only at LOD 0 and
 wrinkle maps at LOD 0-1.
 
+The character FBX holds every mesh the rig deforms: its children and the meshes with an Armature
+modifier on it, hidden ones included. **Selected Meshes Only** writes just the selected ones; without a
+head mesh among them, the head DNA and face curves are left out. **Skeleton: Body Only** writes the body
+DNA's joints and hierarchy, without the face joints, for clothes that follow the body in Unreal
+(`metahuman_base_skel`); vertices left without weights are reported. The export works on copies: the scene
+is left unchanged. Scripts can call `export_ue.export_character_fbx(path, rig, meshes, joints=None, *, strict=False)`, with
+`export_ue.export_meshes(rig, scene)` and `export_ue.body_joints(rig)`.
+
 ## Not included
 - Machine-learning joint matching (needs Epic's model, which cannot be redistributed).
 - Upgrading an MH.4 rig to the MH.6 rig definition: it rebuilds the rig from Epic's MH.6 template
