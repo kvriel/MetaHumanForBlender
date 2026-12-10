@@ -1,12 +1,20 @@
 # MetaHuman for Blender guide
 
-Everything is in the 3D Viewport sidebar (**N**), tab **MetaHuman**. **Edit → Preferences →
-Add-ons → MetaHuman for Blender** shows the version and environment checks, and opens this guide.
+Everything is in the 3D Viewport sidebar (**N**), tab **MetaHuman**, and in the
+**MetaHuman** menu in the top bar (it opens each tool as a floating panel). Once a day, when
+Blender's Allow Online Access is on, the add-on looks for a newer version and offers to install
+it (**MetaHuman → Check for Updates** at any time; turn the daily check off in the add-on
+preferences).
 
 ## Character Assembler
 1. **MetaHumans Directory**: the folder with your exported MetaHumans (MetaHuman Creator's
    Export to DCC: one sub-folder per character with `head.dna`, `body.dna`, `Maps` and a
    picture). The folder is remembered between sessions. A single character's folder works too.
+   DNA files with left-handed axes (Unreal's exports of an assembled MetaHuman: `left, down, front`)
+   are read as their right-handed mirror and written back left-handed, as are Unreal's Default
+   axes (`left, front, up`). A left-handed head works with a right-handed body. A file whose joint
+   rotations use another order than XYZ is refused, and so is a head whose neck joints have other
+   local axes than the body's (a head with Unreal's Default axes beside a MetaHuman body).
 2. Click a character in the grid (type in **Filter** to narrow it; the refresh button looks again).
 3. **Head**, **Body**, **Textures**, **Combine Skeletons** (off: two armatures, the head
    following the body).
@@ -38,6 +46,8 @@ get an Armature modifier on the rig; the character's own meshes are left alone.
   (driven bones, head shape keys, wrinkle values) in `MFB_bake_*` actions played by **MFB Bake** NLA
   tracks, so playback and rendering need no rig running. Your own keys stay. Bake again after
   editing; **Un-bake** removes the bake; <kbd>Esc</kbd> stops a bake and changes nothing.
+- Dark marks along the eyelid crease when the eyes close: assemble the character again. Characters
+  assembled with 1.0.7 or earlier keep normals of the DNA that point into the skin when the face folds.
 
 ## Expression Editor
 - **Neutral Pose**: edit or sculpt the head's Basis, then **Apply Neutral**. Joints follow
@@ -94,6 +104,14 @@ Blender. This works for the character FBX too: its morph targets are named `<mes
 that is longer than Blender allows for shape key names. Unreal leaves out morph targets that move no
 vertex by more than a fraction of a millimetre. RigLogic follows the mesh's display LOD: the template head has blend shapes only at LOD 0 and
 wrinkle maps at LOD 0-1.
+
+The character FBX holds every mesh the rig deforms: its children and the meshes with an Armature
+modifier on it, hidden ones included. **Selected Meshes Only** writes just the selected ones; without a
+head mesh among them, the head DNA and face curves are left out. **Skeleton: Body Only** writes the body
+DNA's joints and hierarchy, without the face joints, for clothes that follow the body in Unreal
+(`metahuman_base_skel`); vertices left without weights are reported. The export works on copies: the scene
+is left unchanged. Scripts can call `export_ue.export_character_fbx(path, rig, meshes, joints=None, *, strict=False)`, with
+`export_ue.export_meshes(rig, scene)` and `export_ue.body_joints(rig)`.
 
 ## Not included
 - Machine-learning joint matching (needs Epic's model, which cannot be redistributed).

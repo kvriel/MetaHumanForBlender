@@ -53,20 +53,44 @@ the copy gets a number (`<name>_edit_2.dna`).
 3. With an installer: run it, tick the Blender versions to install into, and restart Blender if it
    was open.
 
-To update, download the new version from the same page and install it the same way. Once the
-add-on is listed on Blender's extensions platform, a copy installed from **Get Extensions**
-updates there too.
+### Updates
+
+Once a day, when Blender's **Allow Online Access** is on (**Edit → Preferences → System →
+Network**), the add-on looks for a newer release on GitHub. When there is one, a notice opens:
+
+- **Install Now** downloads the new version, checks it against the release's size and hash, then
+  shows **Install**, which installs it with Blender's own **Install from Disk** into the same
+  extension repository and enables it again. Save your work first. Install is greyed out while
+  the Pose Editor holds a rig, a Game LOD preview is on, Blender is baking or rendering, or
+  Blender is busy with the extension repository or can't write to it (then use the release
+  page).
+- **Cancel** leaves it: **MetaHuman → Update Available** opens the notice again.
+
+A version that needs a newer Blender is reported but not offered. A copy installed some other way
+than as an extension, or in Blender's system extensions, is sent to the release page. The installers update several Blender versions
+at once: download the new one from the release page. **MetaHuman → Check for Updates** checks at
+any time. Turn the daily check off with **Check for Updates Daily** in the add-on preferences.
+Nothing is sent but the request for the release index. No request is made while online access is
+off.
+
+Versions 1.0.6 and 1.0.7 have no update check: install the next version by hand once, as above,
+and it tells you about the ones after it.
 
 ## Where the tools are
 
 - **Sidebar:** in the 3D Viewport press <kbd>N</kbd> and open the **MetaHuman** tab. It has a
   panel for each tool: Character Assembler, Face Rig, Pose Editor, Expression Editor, Export to
   Unreal and Groom Exporter. Click a panel's title to expand it.
+- **Top-bar menu:** the **MetaHuman** menu opens the Character Assembler, Expression Editor, Pose
+  Editor and Groom Exporter as floating panels. **Face Rig** and **Export to Unreal** are in the
+  sidebar only. The menu also has the built-in guide (**Documentation**), the add-on's licence,
+  **Check for Updates** and **About**.
 - **Preferences:** **Edit → Preferences → Add-ons → MetaHuman for Blender** holds the
-  MetaHumans directory, the version and environment checks that show whether Blender and numpy
-  are suitable, **Copy Details**, the built-in guide (**Documentation**) and the add-on's licence.
+  MetaHumans directory, **Check for Updates Daily** and **Check for Updates**, the version and
+  environment checks that show whether Blender and numpy are suitable, **Copy Details**, the
+  built-in guide (**Documentation**) and the add-on's licence.
 
-![The add-on preferences: MetaHumans Directory, the version and environment checks, Copy Details, Documentation and Licence](images/howto/preferences.jpg)
+![The MetaHuman menu open in the 3D Viewport: Character Assembler, Expression Editor, Pose Editor, Groom Exporter, Documentation, View Licence, Check for Updates and About](images/howto/menu.jpg)
 
 ## Not included
 
@@ -77,7 +101,7 @@ updates there too.
 
 ## Getting help
 
-**Edit → Preferences → Add-ons → MetaHuman for Blender** shows your version and environment
-checks. **Copy Details** copies them to
+**MetaHuman → About**, or the add-on preferences, shows your version and environment checks.
+**Copy Details** copies them to
 the clipboard, ready to paste into a bug report on the
 [issues page](https://github.com/kvriel/MetaHumanForBlender/issues).

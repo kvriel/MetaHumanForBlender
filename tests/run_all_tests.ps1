@@ -12,6 +12,21 @@ $tmpl = (Get-ChildItem $ref -Recurse -Filter template.dna -ErrorAction SilentlyC
 $masks = (Get-ChildItem $ref -Recurse -Directory -Filter masks -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -like "*mh_character_assembler*\assets\shared\masks" } | Select-Object -First 1).FullName
 $out = "$root\tests\out"
+# The archetype's SKM_Face.dna and SKM_Body.dna as Unreal exports them with the MetaHuman-compatible axes
+# (Left, Down, Front), saved as _reference\left_handed\SKM_Face_left.dna and SKM_Body_left.dna (optional)
+$leftFace, $leftBody = "$ref\left_handed\SKM_Face_left.dna", "$ref\left_handed\SKM_Body_left.dna"
+$leftPairs, $leftFiles = @(), @()
+if ((Test-Path $leftFace) -and (Test-Path $leftBody)) {
+    $leftPairs = @("--pair", $leftFace, "$arch\SKM_Face.dna", "--pair", $leftBody, "$arch\SKM_Body.dna")
+    $leftFiles = @($leftFace, $leftBody)
+}
+# the same exported with Unreal's Default axes (Left, Front, Up; rotation signs -, -, +): SKM_Face_default.dna and
+# SKM_Body_default.dna (optional)
+$defFace, $defBody = "$ref\left_handed\SKM_Face_default.dna", "$ref\left_handed\SKM_Body_default.dna"
+if ((Test-Path $defFace) -and (Test-Path $defBody)) {
+    $leftPairs += @("--pair", $defFace, "$arch\SKM_Face.dna", "--pair", $defBody, "$arch\SKM_Body.dna")
+    $leftFiles += @($defFace, $defBody)
+}
 # Unreal's per-region wrinkle masks, from a UE 5.7 DCC export of any MetaHuman in tests/out/doc_metahuman
 # (optional: the check runs without them)
 $ueMasks = Get-ChildItem "$out\doc_metahuman" -Recurse -Directory -Filter masks -ErrorAction SilentlyContinue |
@@ -26,6 +41,7 @@ function Run-Suite($name, [scriptblock]$cmd) {
 }
 
 Run-Suite "DNA round trip" { & $py tests\dna_roundtrip.py "$arch\SKM_Face.dna" "$arch\SKM_Body.dna" $tmpl }
+Run-Suite "Left-handed DNA" { & $py tests\dna_handedness_test.py "$arch\SKM_Face.dna" "$arch\SKM_Body.dna" @leftPairs }
 Run-Suite "DNA editing" { & $py tests\dna_edit_test.py "$arch\SKM_Body.dna" }
 Run-Suite "Wrinkle masks" { if ($ueMasks) { & $py tests\check_wrinkle_masks.py $tmpl $masks $ueMasks } else { & $py tests\check_wrinkle_masks.py $tmpl $masks } }
 Run-Suite "Expression maths" { & $py tests\expression_core_test.py $tmpl }
@@ -38,6 +54,8 @@ Run-Suite "Pose Editor (Blender)" { & $blender -b --factory-startup --python tes
 Run-Suite "Expression Ed. (Blender)" { & $blender -b --factory-startup --python tests\blender_expression_test.py -- $tmpl "$out\expr" }
 Run-Suite "Sculpt owner (Blender)" { & $blender -b --factory-startup --python tests\blender_sculpt_owner_test.py -- $tmpl "$out\sculpt_owner" }
 Run-Suite "Apply from mesh (Blender)" { & $blender -b --factory-startup --python tests\blender_apply_mesh_test.py -- $tmpl "$out\apply_mesh" }
+Run-Suite "Normals" { & $py tests\normals_core_test.py $tmpl }
+Run-Suite "Head normals (Blender)" { & $blender -b --factory-startup --python tests\blender_normals_test.py -- $tmpl "$out\normals" "$arch\SKM_Body.dna" }
 Run-Suite "Working DNA (Blender)" { & $blender -b --factory-startup --python tests\blender_working_dna_test.py -- "$arch\SKM_Face.dna" $tmpl "$out\working_dna" }
 Run-Suite "Working copy (Blender)" { & $blender -b --factory-startup --python tests\blender_working_copy_test.py -- "$arch\SKM_Face.dna" $tmpl "$out\working_copy" }
 Run-Suite "Centimetres (Blender)" { & $blender -b --factory-startup --python tests\blender_units_test.py -- $tmpl "$out\units" }
@@ -49,7 +67,9 @@ Run-Suite "Groom Exporter (Blender)" { & $blender -b --factory-startup --python 
 Run-Suite "Preferences (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_prefs_test.py }
 Run-Suite "Bake keys (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_bake_keys_test.py -- "$out\bake_keys" }
 Run-Suite "Bake Rig Animation (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_bake_test.py -- $arch "$out\bake" }
+Run-Suite "Updates (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_updates_test.py }
 Run-Suite "Bind maths" { & $py tests\bind_core_test.py }
 Run-Suite "Bind to Body (Blender)" { & $blender -b --factory-startup --python tests\blender_bind_test.py -- $arch "$out\bind" }
+Run-Suite "Left-handed DNA (Blender)" { & $blender -b --factory-startup --python tests\blender_handedness_test.py -- $arch "$out\handedness" @leftFiles }
 Run-Suite "Unreal export (Blender)" { & $blender -b --factory-startup --python tests\blender_export_test.py -- $arch "$out\ue_export" $tmpl }
 Run-Suite "Unreal face curves script" { & $py tests\face_curves_script_test.py }

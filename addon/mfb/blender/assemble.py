@@ -6,12 +6,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import bpy
+import numpy as np
 
 from ..core.space import UNIT_TO_METRES, Space
-from ..dna.reader import DNA, read_dna
+from ..dna.handedness import FLIPPED_AXIS, quaternion_controls
+from ..dna.reader import DIRECTIONS, DNA, read_dna
 from . import materials, rig
 from .build import (PROP_DNA_PATH, PROP_ROLE, BuildOptions, build_armature, build_combined_armature,
-                    build_mesh, ensure_collection, follow_bones)
+                    build_mesh, ensure_collection, follow_bones, joint_rest_matrices)
 
 PROP_HEAD_DNA = "mfb_head_dna"
 PROP_TEXTURES = "mfb_textures"
@@ -131,6 +133,48 @@ def _lod_collection(root: bpy.types.Collection, lod: int) -> bpy.types.Collectio
     return coll
 
 
+def file_axes(dna: DNA) -> str:
+    """The axes a DNA file declares (a left-handed file is held mirrored, see dna/handedness.py)."""
+    ids = list(dna.descriptor.axis_ids)
+    if dna.mirrored:
+        ids[FLIPPED_AXIS] ^= 1
+    return ", ".join(DIRECTIONS[i] for i in ids)
+
+
+def check_shared_frames(head: DNA, head_space: Space, body: DNA, body_space: Space) -> None:
+    """Raise ValueError if a joint the head and the body share has other local axes in one than in the other, where
+    that matters.
+
+    The rigs read a shared joint's rotation (the head's neck correctives read neck_01, neck_02 and head) in its
+    bone's axes, one set for both DNA files. A file's joint axes follow the axes it was exported in: a head exported
+    with Unreal's Default axes (left, front, up) beside a MetaHuman body (left, up, front) has them permuted. A
+    left-handed head in MetaHuman axes (left, down, front), or a head in any axes whose joints keep the body's, is
+    fine. The joints the head reads must agree within 1 degree (0.0006 in Unreal 5.8's archetype); other shared
+    joints only must not be permuted, as MetaHuman's own head and body give some slightly different rest rotations
+    (spine_04_latissimus_r 19 degrees apart in that archetype)."""
+    hn, bn = head.definition.joint_names, body.definition.joint_names
+    shared = [(i, bn.index(n)) for i, n in enumerate(hn) if n in set(bn)]
+    if not shared:
+        return
+    hm = joint_rest_matrices(head, head_space)[[i for i, _ in shared], :3, :3]
+    bm = joint_rest_matrices(body, body_space)[[j for _, j in shared], :3, :3]
+    hm = hm / np.linalg.norm(hm, axis=1, keepdims=True)
+    bm = bm / np.linalg.norm(bm, axis=1, keepdims=True)
+    turn = np.einsum("nji,njk->nik", hm, bm)            # the body's axes of each joint, in the head's
+    angle = np.degrees(np.arccos(np.clip((np.trace(turn, axis1=1, axis2=2) - 1) / 2, -1, 1)))
+    names = head.definition.raw_control_names
+    read = {names[i].rpartition(".")[0] for i in np.flatnonzero(quaternion_controls(head))}   # as RigLogic binds
+    near = np.round(turn)
+    permuted = ((np.abs(turn - near).max(axis=(1, 2)) < 2e-2) & (np.abs(near).sum(axis=1) == 1).all(axis=1)
+                & ~(near == np.eye(3)).all(axis=(1, 2)))
+    bad = permuted | (np.array([hn[i] in read for i, _ in shared]) & (angle > 1.0))
+    if bad.any():
+        k = int(np.flatnonzero(bad)[0])
+        raise ValueError(f"{head.path.name} and {body.path.name} give the joints they share other axes "
+                         f"({hn[shared[k][0]]}, {angle[k]:.0f} degrees apart; the files use {file_axes(head)} and "
+                         f"{file_axes(body)}): export both with the same axes")
+
+
 def assemble(opts: AssembleOptions) -> dict:
     """Build the character. Returns the created objects by role."""
     if not opts.head_dna and not opts.body_dna:
@@ -140,6 +184,10 @@ def assemble(opts: AssembleOptions) -> dict:
     for dna, want in ((head, "head"), (body, "body")):
         if dna is not None and dna_role(dna) != want:
             raise ValueError(f"{dna.path.name} looks like a {dna_role(dna)} DNA, not a {want} DNA")
+
+    spaces = {k: Space.for_dna(d, opts.metres) for k, d in (("head", head), ("body", body)) if d}
+    if head and body:
+        check_shared_frames(head, spaces["head"], body, spaces["body"])   # before anything changes in Blender
 
     name = opts.name or (Path(opts.head_dna or opts.body_dna).parent.name or "MetaHuman")
     if opts.new_scene:
@@ -155,7 +203,6 @@ def assemble(opts: AssembleOptions) -> dict:
     root[PROP_TEXTURES] = opts.textures
     rig_coll = ensure_collection(f"{name}_Rig", root)
 
-    spaces = {k: Space.for_dna(d, opts.metres) for k, d in (("head", head), ("body", body)) if d}
     result: dict = {"collection": root, "meshes": []}
 
     # skeletons

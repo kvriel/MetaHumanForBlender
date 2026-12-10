@@ -23,10 +23,18 @@ VIS = OUT / "visible"
 VIS.mkdir(parents=True, exist_ok=True)
 ARCH = r"C:\Program Files\Epic Games\UE_5.7\Engine\Plugins\MetaHuman\MetaHumanCoreTechLib\Content\ArchetypeDNA"
 TMPL = str(next((ROOT / "_reference").glob("**/mh_expression_editor/res/MH.6/template.dna"), ""))
+# the archetype as Unreal exports it with the MetaHuman-compatible axes (Left, Down, Front), optional
+LEFT = [ROOT / "_reference" / "left_handed" / f"SKM_{p}_left.dna" for p in ("Face", "Body")]
+LEFT = [str(p) for p in LEFT] if all(p.exists() for p in LEFT) else []
+DEFAULT = [ROOT / "_reference" / "left_handed" / f"SKM_{p}_default.dna" for p in ("Face", "Body")]
+DEFAULT = [str(p) for p in DEFAULT] if all(p.exists() for p in DEFAULT) else []
 sys.path.insert(0, str(ADDON))
 
 SUITES = [
     ("DNA round trip", "dna_roundtrip.py", [f"{ARCH}\\SKM_Face.dna", f"{ARCH}\\SKM_Body.dna", TMPL]),
+    ("Left-handed DNA", "dna_handedness_test.py", [f"{ARCH}\\SKM_Face.dna", f"{ARCH}\\SKM_Body.dna"]
+     + [a for files in (LEFT, DEFAULT) if files
+        for a in ("--pair", files[0], f"{ARCH}\\SKM_Face.dna", "--pair", files[1], f"{ARCH}\\SKM_Body.dna")]),
     ("DNA editing", "dna_edit_test.py", [f"{ARCH}\\SKM_Body.dna"]),
     ("Expression maths", "expression_core_test.py", [TMPL]),
     ("Keep Combinations", "keep_combinations_test.py", [TMPL]),
@@ -47,6 +55,7 @@ SUITES = [
     ("Bake Rig Animation", "blender_bake_test.py", ["--", ARCH, str(OUT / "bake")]),
     ("Bind maths", "bind_core_test.py", []),
     ("Bind to Body", "blender_bind_test.py", ["--", ARCH, str(OUT / "bind")]),
+    ("Left-handed DNA (Blender)", "blender_handedness_test.py", ["--", ARCH, str(OUT / "handedness")] + LEFT + DEFAULT),
     ("Export to Unreal", "blender_export_test.py", ["--", ARCH, str(OUT / "ue_export")]),
 ]
 LOG = VIS / "results.txt"

@@ -3,10 +3,14 @@
 *Part of the [MetaHuman for Blender guide](HOW_TO_USE.md). Next: [Face Rig](face-rig.md).*
 
 The Character Assembler brings a MetaHuman into Blender: it builds the rig, the meshes and the
-materials from the character's DNA files.
+materials from the character's DNA files. It reads files in either handedness: those Unreal exports
+from an assembled MetaHuman declare left-handed axes (`left, down, front`), and are written back
+that way when you export or edit them. Files Unreal exports with its Default axes (`left, front,
+up`, with their own rotation signs) are read too.
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Character Assembler**. Work in **Object Mode**.
+**Character Assembler**. Or use the **MetaHuman** menu in the top bar → **Character Assembler**,
+which opens it as a floating panel. Work in **Object Mode**.
 
 ![The Character Assembler with numbered steps: 1 the MetaHumans Directory, 2 the character's picture, 3 Head, Body, Textures and Combine Skeletons, 4 Advanced, 5 Assemble](images/howto/steps/assembler.jpg)
 
@@ -88,6 +92,17 @@ The character's own meshes are never changed, and a hidden body stays in the rig
   wrong slot: open **Advanced** and swap the Head DNA and Body DNA paths.
 - **"… is not a DNA file"** or **"… uses DNA file version …; only 2.2 to 2.5 are supported".**
   Export the character again from MetaHuman Creator with *Export to DCC* (UE 5.6 or newer).
+- **"… stores its joint rotations in another order".** The file was imported in Unreal with a
+  rotation order other than XYZ. Import the .dna again in Unreal, choose *MetaHuman Assembly
+  Compatible* (Left, Down, Front), and export the DNA asset again.
+- **"… declares left-handed axes and its … use a joint quaternion directly".** The file reads a
+  joint's rotation somewhere the add-on can't convert to right-handed axes (MetaHuman files don't).
+  Use the right-handed source DNA (MetaHuman Creator's *Export to DCC*), or remove that connection
+  before exporting from Unreal.
+- **"… give the joints they share other axes".** The neck joints that the head and the body share
+  have other local axes in one file than in the other, for example a head exported with Unreal's
+  Default axes beside a MetaHuman body. Export both with the same axes. A left-handed head in
+  MetaHuman axes (`left, down, front`) on a right-handed body is fine.
 - **The character's picture is missing.** The gallery uses `<name>.png`, `<folder>.png`,
   `thumbnail.png` or `preview.png` from the character folder; the character still builds without one.
 - **Bind to Body is greyed out.** Switch to Object Mode, select your meshes, and assemble the

@@ -220,6 +220,7 @@ class Mesh:
     skin_joints: list[np.ndarray]          # per position
     blend_shapes: list[BlendShapeTarget]
     complete: bool = True                  # False when blend shapes were skipped on read
+    faces_reversed: bool = False           # read with its faces' corner order reversed (see handedness.py)
 
 
 @dataclass
@@ -319,6 +320,9 @@ class DNA:
     rbf_ext: RBFBehaviorExt | None = None
     joint_representations: list[tuple[int, int, int]] | None = None
     twist_swing: TwistSwingBehavior | None = None
+    # read from a left-handed file and held as its right-handed mirror; write_dna writes it back as it was
+    mirrored: bool = False
+    rotation_signs: tuple = (1, 1, 1)     # the Euler sign per axis the file declares ('dsce'); see handedness.py
 
     @property
     def joint_count(self) -> int:
@@ -470,6 +474,9 @@ def read_dna(path: str | Path, *, geometry: bool = True, blend_shapes: bool = Tr
     geometry: decode the geometry layer at all (its raw bytes are always kept for writing).
     blend_shapes: decode blend shape targets (the largest part of a face DNA).
     meshes: only decode these mesh indices; the rest are left as None.
+
+    A file with left-handed axes is returned as its right-handed mirror image (handedness.py), which write_dna
+    writes back left-handed.
     """
     path = Path(path)
     buf = path.read_bytes()
@@ -519,4 +526,18 @@ def read_dna(path: str | Path, *, geometry: bool = True, blend_shapes: bool = Tr
         dna.joint_representations = [(lc.u16(), lc.u16(), lc.u16()) for _ in range(lc.u32())]
     if (lc := at("twsw")) is not None:
         dna.twist_swing = _twist_swing(lc)
+    winding = None
+    if (lc := at("dsce")) is not None:
+        # DNA 2.7+: the rotation order and signs the file's joint rotations use, and its face winding. Everything
+        # here reads Euler angles as XYZ; signs and winding are brought to positive and counter-clockwise below.
+        sequence, signs = lc.u32(), struct.unpack(">3i", bytes(lc.take(12)))
+        if sequence != 0 or any(v not in (1, -1) for v in signs):
+            raise DNAError(f"{path.name} stores its joint rotations in another order (order {sequence}, signs "
+                           f"{signs}); only XYZ is supported. Import it in Unreal with the MetaHuman-compatible "
+                           "axes (Left, Down, Front) and export it again")
+        dna.rotation_signs = signs
+        if dna.layers["dsce"][2] >= 17:
+            winding = bytes(lc.take(1))[0]
+    from .handedness import prepare_on_read
+    prepare_on_read(dna, winding)
     return dna

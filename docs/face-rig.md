@@ -5,7 +5,7 @@
 The **Face Rig** panel controls how you drive the face of an [assembled character](character-assembler.md).
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Face Rig**.
+**Face Rig**. It is in the sidebar only, not in the top-bar menu.
 
 ![The Face Rig panel floating beside the character's head, with the face board and the TWEAKERS head to the right of it](images/howto/face_rig.jpg)
 
@@ -155,5 +155,9 @@ Each character bakes on its own, from the scene it is in: the button is greyed o
 - **"Finish editing the pose in the Pose Editor first"** or **"End the Game LOD preview first".**
   The bake keys the rig as it runs for your character: click **Finish Editing** in the Pose Editor,
   or **Preview** again in the Expression Editor to end the game LOD preview.
+- **Dark marks along the eyelid crease when the eyes close, or in the corners of the mouth.** The
+  character was assembled with version 1.0.7 or earlier, which kept every normal of the DNA, some of
+  which point into the skin when the face folds. Assemble the character again: the head now keeps
+  the DNA's normals only where they lie close to the surface.
 
 To bring the animation into Unreal, see [Export to Unreal](export-to-unreal.md).
