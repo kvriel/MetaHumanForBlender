@@ -6,7 +6,8 @@ The Character Assembler brings a MetaHuman into Blender: it builds the rig, the 
 materials from the character's DNA files.
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Character Assembler**. Work in **Object Mode**.
+**Character Assembler**. Or use the **MetaHuman** menu in the top bar → **Character Assembler**,
+which opens it as a floating panel. Work in **Object Mode**.
 
 ![The Character Assembler with numbered steps: 1 the MetaHumans Directory, 2 the character's picture, 3 Head, Body, Textures and Combine Skeletons, 4 Advanced, 5 Assemble](images/howto/steps/assembler.jpg)
 

@@ -2,10 +2,11 @@
 
     blender -b --factory-startup --python-exit-code 1 --python tests/blender_prefs_test.py
 
-Registers and unregisters the add-on twice and checks, each time: no top-bar menu, no Open Tool, Check for Updates
-or About operator, the six tool panels in the sidebar tab, the four environment checks (no conflicting add-ons
-check), what Copy Details copies, what the preferences draw, and that unregistering leaves nothing behind. The
-extensions platform review asked for those removals (#23).
+Registers and unregisters the add-on twice and checks, each time: the top-bar MetaHuman menu and what it offers
+(the four tools as floating panels, Documentation, the licence, Check for Updates, About and the version; #43
+brought them back after #23 removed them for the extensions platform), the six tool panels in the sidebar tab, the
+four environment checks (no conflicting add-ons check), what Copy Details copies, what the preferences draw (the
+daily update check on by default), and that unregistering leaves nothing behind. Then the manifest's permissions.
 """
 import sys
 from pathlib import Path
@@ -54,13 +55,20 @@ class Recorder:
         pass                                     # operator properties (.doc, .url)
 
 
+MENU_OPS = {"open_tool", "check_updates", "about", "update_notice", "update_install", "copy_about", "open_doc"}
+
 for cycle in (1, 2):
     mfb.register()
     ops = set(dir(bpy.ops.mfb))
-    check(f"#{cycle} no top-bar menu", not hasattr(bpy.types, "MFB_MT_main") and not topbar_callbacks())
-    check(f"#{cycle} no Open Tool, Check for Updates or About operator",
-          not {"open_tool", "check_updates", "about"} & ops, sorted(ops & {"open_tool", "check_updates", "about"}))
-    check(f"#{cycle} Copy Details and Documentation operators registered", {"copy_about", "open_doc"} <= ops)
+    check(f"#{cycle} the MetaHuman menu is in the top bar, once",
+          hasattr(bpy.types, "MFB_MT_main") and len(topbar_callbacks()) == 1, topbar_callbacks())
+    check(f"#{cycle} Open Tool, Check for Updates, the update notices, About, Copy Details and Documentation "
+          "operators registered", MENU_OPS <= ops, sorted(MENU_OPS - ops))
+    drawn, labels = [], []
+    menu.MFB_MT_main.draw(type("M", (), {"layout": Recorder(drawn, labels)})(), bpy.context)
+    check(f"#{cycle} the menu opens the four tools, then Documentation, the licence, Check for Updates and About",
+          drawn == ["mfb.open_tool"] * 4 + ["mfb.open_doc", "wm.url_open", "mfb.check_updates", "mfb.about"]
+          and labels == [f"Version {menu.addon_version()}"], (drawn, labels))
     panels = [getattr(bpy.types, p, None) for p in PANELS]
     check(f"#{cycle} the six tool panels are in the 3D Viewport sidebar, tab MetaHuman",
           all(p is not None and (p.bl_space_type, p.bl_region_type, p.bl_category) == ("VIEW_3D", "UI", "MetaHuman")
@@ -74,19 +82,24 @@ for cycle in (1, 2):
     drawn, labels = [], []
     menu.MFB_AddonPreferences.draw(type("Prefs", (), {"layout": Recorder(drawn, labels), "library": ""})(),
                                    bpy.context)
-    check(f"#{cycle} preferences offer Copy Details, Documentation and the licence",
-          drawn == ["mfb.copy_about", "mfb.open_doc", "wm.url_open"], drawn)
+    check(f"#{cycle} preferences offer Check for Updates, Copy Details, Documentation and the licence",
+          drawn == ["mfb.check_updates", "mfb.copy_about", "mfb.open_doc", "wm.url_open"], drawn)
+    check(f"#{cycle} the daily update check is on by default",
+          menu.MFB_AddonPreferences.bl_rna.properties["check_daily"].default is True)
     check(f"#{cycle} preferences show the version, then the four checks",
           labels[:1] == [f"MetaHuman for Blender {menu.addon_version()}"] and labels[1::2] == ROWS, labels)
     mfb.unregister()
     ops = set(dir(bpy.ops.mfb))
     check(f"#{cycle} unregister leaves no panel, operator or top-bar entry",
-          not any(hasattr(bpy.types, p) for p in PANELS) and not {"copy_about", "open_doc"} & ops
+          not any(hasattr(bpy.types, p) for p in PANELS) and not MENU_OPS & ops and not hasattr(bpy.types, "MFB_MT_main")
           and not topbar_callbacks() and not hasattr(bpy.types.Scene, "mfb_assembler"))
 
 manifest = (ROOT / "addon" / "mfb" / "blender_manifest.toml").read_text(encoding="utf-8")
 permissions = manifest.split("[permissions]", 1)[1] if "[permissions]" in manifest else ""
-check("the manifest asks for no network access", "network" not in permissions, permissions.strip())
+lines = [l for l in permissions.strip().splitlines() if "=" in l]
+values = {l.split("=", 1)[0].strip(): l.split("=", 1)[1].strip().strip('"') for l in lines}
+check("the manifest asks for network access (Check for Updates) and files, each reason in Blender's 64 characters",
+      set(values) == {"files", "network"} and all(0 < len(v) <= 64 for v in values.values()), values)
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

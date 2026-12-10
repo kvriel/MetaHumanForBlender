@@ -4,8 +4,9 @@
 #   2. Write the release notes in .github/release-notes/<version>.md.
 #   3. Push a branch named release/<version> (for example release/1.1.0).
 #
-# The workflow builds the extension zip, the Windows installer and the macOS installer, tags the
-# commit v<version>, and creates the release with the three files. Pushing more commits to the
+# The workflow builds the extension zip, the Windows installer and the macOS installer, and the
+# release index (index.json, which the add-on's update check reads from the latest release), tags the
+# commit v<version>, and creates the release with the four files. Pushing more commits to the
 # same release branch before the tag exists rebuilds it. Once v<version> is tagged on another
 # commit, the run stops: bump the version for a new release.
 name: Release
@@ -99,6 +100,24 @@ jobs:
       - name: Build the extension and installers
         run: ./installer/build_installers.ps1
 
+      - name: Build the release index
+        run: |
+          # index.json describes the release zip (version, Blender needed, size, sha256) for the add-on's
+          # update check, which reads it from releases/latest/download/index.json.
+          $v = "${{ steps.version.outputs.version }}"
+          $zip = "MetaHuman-for-Blender-$v.zip"
+          $dir = "${{ runner.temp }}\index"
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item "dist/$zip" $dir
+          & $env:BLENDER --factory-startup --command extension server-generate --repo-dir $dir
+          if ($LASTEXITCODE) { throw "extension server-generate failed" }
+          $entry = (Get-Content "$dir\index.json" -Raw | ConvertFrom-Json).data | Where-Object { $_.id -eq "mfb" }
+          if (-not $entry -or $entry.version -ne $v -or $entry.archive_url -ne "./$zip") {
+            throw "index.json doesn't describe $zip"
+          }
+          Copy-Item "$dir\index.json" dist/index.json
+
       - name: Tag the release
         run: |
           $tag = "${{ steps.version.outputs.tag }}"
@@ -119,7 +138,8 @@ jobs:
           $title = "MetaHuman for Blender $v"
           $files = @("dist/MetaHuman-for-Blender-$v.zip",
                      "dist/MetaHuman-for-Blender-$v-Setup.exe",
-                     "dist/MetaHuman-for-Blender-$v-macOS.zip")
+                     "dist/MetaHuman-for-Blender-$v-macOS.zip",
+                     "dist/index.json")
           foreach ($f in $files) { if (-not (Test-Path $f)) { throw "Missing $f" } }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {

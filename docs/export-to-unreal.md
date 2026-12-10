@@ -5,7 +5,7 @@
 Export to Unreal sends the character, its DNA and its face animation back to Unreal Engine 5.
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Export to Unreal**.
+**Export to Unreal**. It is in the sidebar only, not in the top-bar menu.
 
 **Before you export:**
 

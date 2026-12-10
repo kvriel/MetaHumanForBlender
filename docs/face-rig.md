@@ -5,7 +5,7 @@
 The **Face Rig** panel controls how you drive the face of an [assembled character](character-assembler.md).
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Face Rig**.
+**Face Rig**. It is in the sidebar only, not in the top-bar menu.
 
 ![The Face Rig panel floating beside the character's head, with the face board and the TWEAKERS head to the right of it](images/howto/face_rig.jpg)
 

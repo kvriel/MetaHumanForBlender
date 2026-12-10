@@ -1,16 +1,23 @@
-"""Add-on preferences: the MetaHumans directory, the version, environment checks, the guide and the licence."""
+"""Top-bar "MetaHuman" menu, About, licence, environment checks, preferences (Check for Updates: updates.py)."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import BoolProperty, StringProperty
+
+from . import updates
 
 ADDON_DIR = Path(__file__).resolve().parents[1]
 PACKAGE = __package__.rsplit(".", 1)[0]          # "mfb" or "bl_ext.<repo>.mfb"
 LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 MIN_BLENDER = (4, 2, 0)
+
+TOOLS = (("MFB_PT_assembler", "Character Assembler", "ARMATURE_DATA"),
+         ("MFB_PT_expression", "Expression Editor", "SHAPEKEY_DATA"),
+         ("MFB_PT_pose", "Pose Editor", "POSE_HLT"),
+         ("MFB_PT_groom", "Groom Exporter", "CURVES_DATA"))
 
 
 def addon_version() -> str:
@@ -55,10 +62,17 @@ class MFB_AddonPreferences(bpy.types.AddonPreferences):
         name="MetaHumans Directory", subtype="DIR_PATH",
         description="Folder with your exported MetaHumans (one sub-folder per character); "
                     "the Character Assembler remembers it between sessions")
+    check_daily: BoolProperty(
+        name="Check for Updates Daily", default=True,
+        description="Once a day, when Blender's Allow Online Access is on, look for a newer version on GitHub "
+                    "and offer to install it")
 
     def draw(self, context):
         layout = self.layout
         layout.prop(self, "library")
+        row = layout.row()
+        row.prop(self, "check_daily")
+        row.operator("mfb.check_updates", icon="FILE_REFRESH")
         box = layout.box()
         box.label(text=f"MetaHuman for Blender {addon_version()}", icon="INFO")
         for name, ok, detail in environment_report():
@@ -69,6 +83,45 @@ class MFB_AddonPreferences(bpy.types.AddonPreferences):
         row = layout.row()
         row.operator("mfb.open_doc", text="Documentation", icon="HELP").doc = "docs/GUIDE.md"
         row.operator("wm.url_open", text="Licence (GPL-3.0, gnu.org)", icon="URL").url = LICENSE_URL
+
+
+class MFB_OT_open_tool(bpy.types.Operator):
+    """Open a MetaHuman for Blender tool as a floating panel"""
+    bl_idname = "mfb.open_tool"
+    bl_label = "Open Tool"
+
+    panel: StringProperty()
+
+    def execute(self, context):
+        if not hasattr(bpy.types, self.panel):
+            self.report({"ERROR"}, f"{self.panel} is not available")
+            return {"CANCELLED"}
+        bpy.ops.wm.call_panel("INVOKE_DEFAULT", name=self.panel, keep_open=True)
+        return {"FINISHED"}
+
+
+class MFB_OT_about(bpy.types.Operator):
+    """Version, environment checks and where to find help"""
+    bl_idname = "mfb.about"
+    bl_label = "About MetaHuman for Blender"
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_popup(self, width=520)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text=f"MetaHuman for Blender {addon_version()}", icon="INFO")
+        layout.label(text="Assemble, rig, edit and export DNA-based digital humans in Blender.")
+        col = layout.column(align=True)
+        for name, ok, detail in environment_report():
+            row = col.row()
+            row.label(text=name, icon="CHECKMARK" if ok else "ERROR")
+            row.label(text=detail)
+        layout.separator()
+        layout.operator("mfb.copy_about", icon="COPYDOWN")
+
+    def execute(self, context):
+        return {"FINISHED"}
 
 
 class MFB_OT_copy_about(bpy.types.Operator):
@@ -98,17 +151,42 @@ class MFB_OT_open_doc(bpy.types.Operator):
         return {"FINISHED"}
 
 
-CLASSES = (MFB_AddonPreferences, MFB_OT_copy_about, MFB_OT_open_doc)
+class MFB_MT_main(bpy.types.Menu):
+    bl_idname = "MFB_MT_main"
+    bl_label = "MetaHuman"
+
+    def draw(self, context):
+        layout = self.layout
+        updates.draw_menu_notice(layout)
+        for panel, label, icon in TOOLS:
+            op = layout.operator("mfb.open_tool", text=label, icon=icon)
+            op.panel = panel
+        layout.separator()
+        layout.operator("mfb.open_doc", text="Documentation", icon="HELP").doc = "docs/GUIDE.md"
+        layout.operator("wm.url_open", text="View Licence (GPL-3.0)", icon="TEXT").url = LICENSE_URL
+        layout.operator("mfb.check_updates", icon="FILE_REFRESH")
+        layout.separator()
+        layout.operator("mfb.about", icon="INFO")
+        layout.label(text=f"Version {addon_version()}")
+
+
+def _draw_topbar(self, context):
+    self.layout.menu("MFB_MT_main")
+
+
+CLASSES = (MFB_AddonPreferences, MFB_OT_open_tool, MFB_OT_about, MFB_OT_copy_about, MFB_OT_open_doc, MFB_MT_main)
 
 
 def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
+    bpy.types.TOPBAR_MT_editor_menus.append(_draw_topbar)
     rows = environment_report()
     if not all(ok for _, ok, _ in rows):
         print("[mfb] environment check:", "; ".join(f"{n}: {'ok' if ok else 'PROBLEM'} - {d}" for n, ok, d in rows))
 
 
 def unregister():
+    bpy.types.TOPBAR_MT_editor_menus.remove(_draw_topbar)
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

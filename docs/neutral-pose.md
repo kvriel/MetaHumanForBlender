@@ -7,7 +7,7 @@ jaw, a longer nose, fuller lips. Every expression is built on top of the neutral
 expressions follow the new shape.
 
 **Open it:** in the 3D Viewport press <kbd>N</kbd>, open the **MetaHuman** tab and expand
-**Expression Editor**.
+**Expression Editor**, or use the **MetaHuman** menu in the top bar → **Expression Editor**.
 Save your .blend file first: your changes go into a working copy of the DNA next to it.
 
 ![The Expression Editor on its Neutral Pose tab with numbered steps: 1 the rig picker, 2 the tabs, 3 the mode menu, 4 Match Joints and Update Lower LODs, 5 Apply Neutral, 6 Preview Selected and Neutral](images/howto/steps/expr_neutral.jpg)
