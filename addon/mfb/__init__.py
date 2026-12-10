@@ -5,9 +5,9 @@ Editor, Pose Editor and Groom Exporter, on our own DNA reader/writer and RigLogi
 """
 
 from . import groom
-from .blender import bake, bind, export_ue, expression_ui, menu, pose_ui, rig, ui, updates
+from .blender import bake, bind, export_ue, expression_ui, fit_report, menu, pose_ui, rig, ui, updates
 
-_MODULES = (menu, updates, ui, bind, rig, bake, pose_ui, expression_ui, export_ue, groom)
+_MODULES = (menu, updates, ui, bind, rig, bake, pose_ui, expression_ui, fit_report, export_ue, groom)
 
 
 def register():

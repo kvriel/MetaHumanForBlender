@@ -54,6 +54,73 @@ try:
     pick("jawOpen"); bpy.ops.mfb.expr_preview()
     check("preview shows the expression", abs(arm.pose.bones["FACIAL_C_Jaw"].rotation_euler.x) > 0.2)
 
+    # --- Preview Selected and Neutral (#33): the operator itself leaves the evaluated head in the new pose, then asks
+    # the 3D Viewports to redraw (already evaluated, nothing else would redraw them). The head is read at the redraw
+    # request, from a depsgraph taken before, so no later update by Blender or the test can fill it in.
+    dg = ctx.evaluated_depsgraph_get()
+    seen = []
+
+    def sample():
+        ev = head.evaluated_get(dg)
+        me = ev.to_mesh()
+        co = np.zeros(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", co)
+        ev.to_mesh_clear()
+        return co
+
+    redraw = XU.ctx.redraw_3d_views
+    XU.ctx.redraw_3d_views = lambda *a: seen.append(sample()) or redraw(*a)
+    after = []                                    # each operator's pose, once Blender and the test have evaluated it
+    try:
+        bpy.ops.mfb.expr_neutral()
+        after.append(XU._evaluated_coords(ctx, head).ravel())
+        pick("eyeBlinkL"); bpy.ops.mfb.expr_preview()
+        after.append(XU._evaluated_coords(ctx, head).ravel())
+    finally:
+        XU.ctx.redraw_3d_views = redraw
+    late = [float(np.abs(a - b).max()) for a, b in zip(seen, after)]
+    moved = float(np.abs(after[1] - after[0]).max())
+    check("Neutral and Preview Selected each ask the 3D Viewports to redraw with the head already in its own pose "
+          "(the same as fully evaluated afterwards), and eyeBlinkL moves it",
+          len(seen) == 2 and max(late) < 1e-6 and moved > 1e-3,
+          f"{len(seen)} requests, off by {late}, eyeBlinkL moves the head by {moved * 1000:.1f} mm")
+
+    # ctx.redraw_3d_views tags every 3D Viewport of every window, and nothing else
+    class Area:
+        def __init__(self, kind):
+            self.type, self.tagged = kind, 0
+
+        def tag_redraw(self):
+            self.tagged += 1
+
+    class NS:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    areas = [[Area("VIEW_3D"), Area("PROPERTIES"), Area("VIEW_3D")], [Area("OUTLINER"), Area("VIEW_3D")]]
+    wm = NS(windows=[NS(screen=NS(areas=areas[0])), NS(screen=NS(areas=areas[1])), NS(screen=None)])
+    count = XU.ctx.redraw_3d_views(wm)
+    check("the redraw request tags every 3D Viewport of every window once, and no other area",
+          count == 3 and [a.tagged for w in areas for a in w] == [1, 0, 1, 0, 1], f"{count} tagged")
+
+    # --- the Pose Editor holding the head: the face rig doesn't run, so Preview Selected says so instead of nothing
+    arm[rig.PROP_EDITING] = "head"
+    raw = dict(arm.pose.bones[rig.FACE_ROOT].items())
+    pick("jawOpen")
+    refused = []
+    try:
+        for op in (bpy.ops.mfb.expr_preview, bpy.ops.mfb.expr_neutral):
+            try:
+                refused.append(op() == {"CANCELLED"})
+            except RuntimeError as exc:                  # an operator's ERROR report raises in the background
+                refused.append("Pose Editor" in str(exc))
+    finally:
+        del arm[rig.PROP_EDITING]
+    refused = refused == [True, True]
+    check("Preview Selected and Neutral refuse while the Pose Editor holds the head, raw controls untouched",
+          refused and dict(arm.pose.bones[rig.FACE_ROOT].items()) == raw)
+    pick("jawOpen"); bpy.ops.mfb.expr_preview()
+
     # --- sculpt jawOpen: push the lower face 3 mm forward in the posed shape
     st.mode = "EXPRESSION"
     bpy.ops.mfb.expr_sculpt()

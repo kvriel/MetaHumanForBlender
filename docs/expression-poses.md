@@ -235,6 +235,7 @@ To use the new DNA in Unreal, see [Export to Unreal](export-to-unreal.md).
   the face from its raw attributes: the preview stays on and the face moves at that level of detail.
   Or assemble the character with its face board.
 - **"Finish editing the pose in the Pose Editor first".** The Pose Editor holds the head while you
-  edit a pose. Click **Finish Editing** there, then **Preview**.
+  edit a pose, and its face rig doesn't run: **Preview** (Game LOD), **Preview Selected** and
+  **Neutral** refuse until you click **Finish Editing** there.
 - **"Set File to a .dna path"** (or *.fbx path*). Fill in **File** under *Bookmarks, Animation
   and Files* with the right extension.
