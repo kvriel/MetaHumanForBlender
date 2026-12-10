@@ -43,6 +43,40 @@ materials from the character's DNA files.
 - **A live rig:** RigLogic drives the face and body, including the correctives and twist joints,
   so the character moves the way it does in Unreal.
 
+## Dress the character: Bind to Body
+
+**Bind to Body** skins your own meshes (clothes, hair cards or shells, jewellery) to an assembled
+character's rig, with the skin weights of its body. Open **Bind to Body** under **Character
+Assembler**. Work in **Object Mode**, on a character assembled with its body.
+
+1. **Place your meshes on the character at rest**, as they should sit on the body: they are
+   bound where they stand.
+2. **Select them**, then the character's rig last if the file holds more than one character.
+3. **Click Bind to Body** and choose the options:
+   - **Rig**: the character's armature.
+   - **Copy From Head Too**: vertices nearer the head than the body take the head's weights,
+     face joints included (a mask, a beard). It needs a character assembled with
+     **Combine Skeletons**.
+   - **Hair**: which vertices follow the `head` joint above the neck: none, the vertices of a
+     vertex group (**Hair Group**, `hair` by default, by its weight), or the whole selected
+     meshes. **Band Start** and **Band End** place the hand-over along the neck, from 0 at
+     `neck_01` to 1 at `head`: below the start, hair keeps the body's weights; above the end, it
+     follows the head joint only. The band follows the joints, so it fits any character's size.
+   - **Influences per Vertex**: the joints kept per vertex, the largest weights first, then
+     scaled to add up to 1. **0** uses the body DNA's limit (12 for Epic's archetype).
+   - **Hide Body**: hide the body under the clothes, in the viewport and in renders.
+4. **Click OK.** The status bar says how many meshes and vertices were bound. Pose the
+   character to check that they follow.
+
+Each vertex takes the weights of the nearest point on the body, blended over the triangle it
+lands in, where the mesh's shape keys put it. Your meshes are parented to the rig where they stand.
+A mesh that already has an **Armature** modifier keeps it where it is in its stack, set to the rig
+and to deform the whole mesh; otherwise a new one goes first in the stack. Their vertex groups named
+after a joint are replaced; other vertex groups (such as `hair`) stay. The face rig leaves the shape
+keys of bound meshes alone.
+The character's own meshes are never changed, and a hidden body stays in the rig:
+**Export to Unreal** still writes it. Run Bind to Body again after you move or reshape a mesh.
+
 ## If something doesn't work
 
 - **Assemble is greyed out.** Switch to Object Mode, and make sure **Head** or **Body** is ticked
@@ -56,5 +90,24 @@ materials from the character's DNA files.
   Export the character again from MetaHuman Creator with *Export to DCC* (UE 5.6 or newer).
 - **The character's picture is missing.** The gallery uses `<name>.png`, `<folder>.png`,
   `thumbnail.png` or `preview.png` from the character folder; the character still builds without one.
+- **Bind to Body is greyed out.** Switch to Object Mode, select your meshes, and assemble the
+  character with its body. The character's own meshes can't be bound.
+- **"&lt;mesh&gt; shares its mesh with …".** Another object, selected or not, uses the same mesh
+  data, which holds one set of weights: make it single user (**Object → Relations → Make Single
+  User**).
+- **A mesh is refused before anything changes.** Nothing is changed until every selected mesh can
+  be bound. Fix what the status bar names, then bind again:
+  - *has a Mirror modifier*: apply it, so each side takes the weights of its own side of the body;
+  - *has 2 active Armature modifiers*: keep one on, or remove the others;
+  - *is moved by object constraints*: apply them (**Object → Constraint → Apply**) or turn them off;
+  - *has absolute shape keys*: Bind to Body reads relative shape keys only;
+  - *shape keys … are masked by vertex groups named after joints*: rename those groups, since
+    binding replaces the groups named after joints;
+  - *has a scale of zero*: fix the mesh's or the rig's scale.
+- **A glove or a shoe moves with the wrong finger or toe.** A vertex between two fingers or toes
+  can be nearer the next one, and takes its weights (the body's toes touch). Paint those vertices
+  by hand in Weight Paint.
+- **Hair stretches at the neck, or a collar turns with the head.** Move **Band Start** and
+  **Band End**, or mark only the hair with a vertex group (**Hair: Vertex Group**).
 
 Next, animate the face with the [Face Rig](face-rig.md).

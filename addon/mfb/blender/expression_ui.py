@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import weakref
 from pathlib import Path
 
 import bpy
@@ -98,6 +99,69 @@ def _refresh(context) -> None:
 
 def _graph(arm):
     return X.expression_graph(_dna(arm))
+
+
+_graphs: dict = {}          # armature: (weak reference to its working DNA, its expression graph), for the panel
+
+
+def _panel_graph(arm):
+    """The expression graph of the working DNA already in memory, built once per DNA; None before it is read (the
+    panel never reads a DNA file)."""
+    if not pose_ui.has_working_dna(arm, "head"):
+        return None
+    dna = _dna(arm)
+    hit = _graphs.get(rig.owner_key(arm))
+    if hit is None or hit[0]() is not dna:
+        hit = _graphs[rig.owner_key(arm)] = (weakref.ref(dna), X.expression_graph(dna))
+    return hit[1]
+
+
+_overlaps: dict = {}        # (armature, control, strength, locks): (weak reference to the DNA read, X.keep_overlaps)
+
+
+def _keep_overlaps(arm, control: int, st, locked=frozenset()) -> list:
+    """X.keep_overlaps for an edit of `control` with the editor's propagation, strength and locks (plus `locked`):
+    the poses Keep Combinations can't keep. Empty unless it is Keep Combinations. Kept while the working DNA is the
+    same object, so the panel can show it."""
+    if st.propagation != "KEEP" or st.strength == 0:
+        return []
+    dna = _dna(arm)
+    lock = frozenset({e.control for e in st.expressions if e.locked} | set(locked))
+    key = (rig.owner_key(arm), control, round(st.strength, 6), lock)
+    hit = _overlaps.get(key)
+    if hit is None or hit[0]() is not dna:
+        if len(_overlaps) > 64:
+            _overlaps.clear()
+        hit = _overlaps[key] = (weakref.ref(dna), X.keep_overlaps(X.expression_graph(dna), control,
+                                                     len(dna.definition.raw_control_names), st.strength, set(lock)))
+    return hit[1]
+
+
+def _overlap_note(missed: dict[str, int]) -> str:
+    """The status note for the poses Keep Combinations couldn't keep ({expression: count}) in the shapes applied."""
+    if not missed:
+        return ""
+    if len(missed) == 1:
+        (name, n), = missed.items()
+        return (f"; Keep Combinations can't keep {n} combined poses of {name} (select it and click the list button "
+                f"under Propagation Strength)")
+    return (f"; Keep Combinations can't keep {sum(missed.values())} combined poses of {len(missed)} of these "
+            f"expressions (select one and click the list button under Propagation Strength)")
+
+
+def _overlap_targets(context, arm, graph) -> list:
+    """The expressions the panel warns about: the selected one (Apply From Mesh), and the one Apply Sculpt would
+    edit, when that is another."""
+    e = _current(context)
+    out = [e.control] if e is not None and e.control in graph else []
+    sculpt, _ = _pick_sculpt(context, arm, graph)
+    control = _sculpt_control(sculpt, graph) if sculpt is not None else None
+    if control is not None and control not in out:
+        out.append(control)
+    return out
+
+
+REPORT_PROP = "mfb_keep_report"     # on a Text the list operator wrote: which it may write again
 
 
 def _current(context):
@@ -449,7 +513,7 @@ def _skin_linear(arm, dna, mesh_index, space):
     return X.skinning_linear(m.skin_weights, m.skin_joints, lin)
 
 
-def _pick_sculpt(context, arm) -> tuple[bpy.types.Object | None, str]:
+def _pick_sculpt(context, arm, graph=None) -> tuple[bpy.types.Object | None, str]:
     """The sculpt mesh Apply Sculpt uses for this character, or None and why. Only sculpt meshes made for this
     armature count (one made before sculpts recorded their armature only when the file has no other head rig).
     Of several: the active object, else the one made for the selected expression."""
@@ -461,7 +525,8 @@ def _pick_sculpt(context, arm) -> tuple[bpy.types.Object | None, str]:
     if context.active_object in mine:
         return context.active_object, ""
     e = _current(context)
-    match = [o for o in mine if e is not None and _sculpt_control(o, _graph(arm)) == e.control]
+    graph = graph if graph is not None else _graph(arm)
+    match = [o for o in mine if e is not None and _sculpt_control(o, graph) == e.control]
     if len(match) == 1:
         return match[0], ""
     return None, (f"{arm.name} has {len(mine)} sculpt meshes: make the one to apply the active object, "
@@ -764,15 +829,19 @@ def _apply_and_commit(context, arm, todo: list[int], targets: dict[int, np.ndarr
     head = _head_mesh(arm)
     pose = pose or _pose_state(arm)
     backup = journal = None
-    done, changed, saved = [], set(), pose_ui.commits
+    done, changed, saved, missed = [], set(), pose_ui.commits, {}
     try:
         backup, journal = copy.deepcopy(dna), _KeyJournal(head)
+        graph = X.expression_graph(dna)
         for c in todo:
+            n = len(_keep_overlaps(arm, c, _st(context), locked=set(done)))
+            if n:
+                missed[graph[c].name] = n
             changed.update(_apply_shape(context, arm, c, targets[c], locked=set(done), journal=journal))
             done.append(c)
             rig.run_from(arm, "head", dna)          # the next shape is taken against this one's head
         rig.forget(arm, "head")
-        ex_commit(context, message(done, changed - set(done)))
+        ex_commit(context, message(done, changed - set(done)) + _overlap_note(missed))
     except BaseException as exc:
         if pose_ui.commits != saved:                # the working copy has the edit: keep it everywhere
             raise RuntimeError(f"The shapes were saved to the working copy, then this failed: {exc!r}") from exc
@@ -813,6 +882,45 @@ class MFB_OT_expr_apply_mesh(_ExprOp):
         return {"FINISHED"}
 
 
+def _collection_meshes(context, arm, coll, graph) -> tuple[dict[int, list], list[str]]:
+    """({control: the meshes of `coll` named for it}, notes on the meshes left out) for Apply Collection: locked
+    expressions, ones raw controls can't pose and meshes named for no expression are left out."""
+    st = _st(context)
+    by_name = {e.name: c for c, e in graph.items()}
+    locked = {e.control for e in st.expressions if e.locked}
+    found: dict[int, list[bpy.types.Object]] = {}
+    unmatched, unclear, skipped, unposeable = [], [], set(), set()
+    for obj in coll.all_objects:
+        if obj.type != "MESH":
+            continue
+        c, why = _expression_of(obj, by_name, arm)
+        if c is None:
+            (unclear if why != obj.name else unmatched).append(why)
+        elif c in locked:
+            skipped.add(graph[c].name)
+        elif not _poseable(arm, graph, c):
+            unposeable.add(graph[c].name)
+        else:
+            found.setdefault(c, []).append(obj)
+    notes = []
+    if skipped:
+        notes.append(f"locked, skipped: {', '.join(sorted(skipped))}")
+    if unposeable:
+        notes.append(f"posed by the joints or by another corrective, which raw controls can't set, skipped: "
+                     f"{', '.join(sorted(unposeable))}")
+    if unmatched:
+        notes.append(f"named for no expression: {', '.join(sorted(unmatched))}")
+    notes.extend(unclear)
+    return found, notes
+
+
+def _twice(found: dict[int, list], graph) -> str:
+    """Why Apply Collection refuses `found` (_collection_meshes): several meshes for one expression; "" if not."""
+    twice = {graph[c].name: [o.name for o in objs] for c, objs in found.items() if len(objs) > 1}
+    return ("Several meshes for one expression: " + "; ".join(f"{n} ({', '.join(objs)})"
+                                                             for n, objs in sorted(twice.items()))) if twice else ""
+
+
 class MFB_OT_expr_apply_collection(_ExprOp):
     """Apply every mesh of the picked collection as the shape of the expression it is named for (<expression> or
     SCULPT_<expression>), each expression before the correctives that fire in its pose. Locked expressions are
@@ -832,40 +940,15 @@ class MFB_OT_expr_apply_collection(_ExprOp):
             self.report({"ERROR"}, why)
             return {"CANCELLED"}
         graph = _graph(arm)
-        by_name = {e.name: c for c, e in graph.items()}
-        locked = {e.control for e in st.expressions if e.locked}
-        found: dict[int, list[bpy.types.Object]] = {}
-        unmatched, unclear, skipped, unposeable = [], [], set(), set()
-        for obj in coll.all_objects:
-            if obj.type != "MESH":
-                continue
-            c, why = _expression_of(obj, by_name, arm)
-            if c is None:
-                (unclear if why != obj.name else unmatched).append(why)
-            elif c in locked:
-                skipped.add(graph[c].name)
-            elif not _poseable(arm, graph, c):
-                unposeable.add(graph[c].name)
-            else:
-                found.setdefault(c, []).append(obj)
-        notes = []
-        if skipped:
-            notes.append(f"locked, skipped: {', '.join(sorted(skipped))}")
-        if unposeable:
-            notes.append(f"posed by the joints or by another corrective, which raw controls can't set, skipped: "
-                         f"{', '.join(sorted(unposeable))}")
-        if unmatched:
-            notes.append(f"named for no expression: {', '.join(sorted(unmatched))}")
-        notes.extend(unclear)
+        found, notes = _collection_meshes(context, arm, coll, graph)
 
         def refuse(message: str):
             self.report({"ERROR"}, ". ".join([message, *notes]))
             return {"CANCELLED"}
 
-        twice = {graph[c].name: [o.name for o in objs] for c, objs in found.items() if len(objs) > 1}
+        twice = _twice(found, graph)
         if twice:
-            return refuse("Several meshes for one expression, nothing applied: " + "; ".join(
-                f"{n} ({', '.join(objs)})" for n, objs in sorted(twice.items())))
+            return refuse(twice + ", nothing applied")
         if not found:
             return refuse(f"No mesh in {coll.name} can be applied")
         todo = X.apply_order(graph, list(found), len(_dna(arm).definition.raw_control_names))
@@ -967,6 +1050,65 @@ class MFB_OT_expr_branch(_ExprOp):
         for item in st.expressions:
             item.marked = item.control in marked
         st.status = f"{len(marked) - 1} expressions in the branch"
+        return {"FINISHED"}
+
+
+class MFB_OT_expr_keep_overlaps(_ExprOp):
+    """List, in the Text Editor, the combined poses Keep Combinations can't keep for an expression (or for the
+    expressions Apply Collection would apply): two of the correctives it changes fire there with no corrective for
+    both, so the edit is taken back twice (or shows)"""
+    bl_idname = "mfb.expr_keep_overlaps"
+    bl_label = "List Poses Keep Combinations Can't Keep"
+
+    control: IntProperty(default=-1, options={"HIDDEN", "SKIP_SAVE"})       # -1: the selected expression
+    collection: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})  # the picked collection's expressions
+
+    def execute(self, context):
+        st = _st(context)
+        arm = _arm(context)
+        graph = _graph(arm)
+        if self.collection:
+            if st.source_collection is None:
+                self.report({"ERROR"}, "Pick a collection of meshes")
+                return {"CANCELLED"}
+            found, notes = _collection_meshes(context, arm, st.source_collection, graph)
+            if not found:
+                self.report({"ERROR"}, ". ".join([f"No mesh in {st.source_collection.name} can be applied", *notes]))
+                return {"CANCELLED"}
+            twice = _twice(found, graph)
+            if twice:
+                self.report({"ERROR"}, twice + ": Apply Collection would refuse it")
+                return {"CANCELLED"}
+            todo = X.apply_order(graph, list(found), len(_dna(arm).definition.raw_control_names))
+            subject = st.source_collection.name
+        else:
+            e = _current(context)
+            control = self.control if self.control in graph else (e.control if e is not None else None)
+            if control is None:
+                self.report({"ERROR"}, "Select an expression in the list")
+                return {"CANCELLED"}
+            todo, subject = [control], graph[control].name
+        groups = [(c, _keep_overlaps(arm, c, st, locked=set(todo[:i]))) for i, c in enumerate(todo)]
+        mark = f"{arm.name}|{'collection' if self.collection else 'expression'}|{subject}"
+        text = next((t for t in bpy.data.texts if t.get(REPORT_PROP) == mark), None)
+        if text is None:                                    # never write over a text of the user's
+            text = bpy.data.texts.new(f"Keep Combinations {subject}")
+            text[REPORT_PROP] = mark
+        text.clear()
+        text.write(f"Keep Combinations on {arm.name} at strength {st.strength:.2f}: {subject}.\n"
+                   f"Each corrective's own pose shows {1 - st.strength:+.2f} x the edit. In these poses two of the "
+                   f"correctives an edit changes fire with no corrective for both (or a locked corrective doesn't "
+                   f"balance smaller ones), so they show the multiple given, with every control listed at 1. At "
+                   f"other weights the result can differ in size and in direction. Only combinations of two "
+                   f"correctives are checked; with more of them at once a pose can be further off.\n")
+        for c, over in groups:
+            if self.collection:
+                text.write(f"\nAn edit of {graph[c].name}: {len(over)} poses\n")
+            for pose, left in over:
+                text.write(f"{left:+.2f} x  {X.pose_name(graph, pose)}\n")
+        n = sum(len(over) for _, over in groups)
+        st.status = f"{n} poses Keep Combinations can't keep for {subject}: see the text {text.name}"
+        self.report({"INFO"}, st.status)
         return {"FINISHED"}
 
 
@@ -1585,6 +1727,17 @@ class MFB_PT_expression(bpy.types.Panel):
             row.operator("mfb.expr_apply_collection", icon="OUTLINER_COLLECTION")
             box.prop(st, "propagation")
             box.prop(st, "strength", slider=True)
+            graph = _panel_graph(arm) if st.propagation == "KEEP" and st.strength > 0 else None
+            for c in _overlap_targets(context, arm, graph) if graph else []:
+                over = _keep_overlaps(arm, c, st)
+                if over:
+                    row = box.row(align=True)
+                    row.label(text=f"{graph[c].name}: can't keep {len(over)} poses", icon="ERROR")
+                    row.operator("mfb.expr_keep_overlaps", text="", icon="TEXT").control = c
+            if graph and st.source_collection is not None:
+                op = box.operator("mfb.expr_keep_overlaps", text=f"Poses Keep Can't Keep in {st.source_collection.name}",
+                                  icon="TEXT")
+                op.collection = True
             row = box.row(align=True)
             row.operator("mfb.expr_previews", text="Preview Downstream").selected_only = True
             op = row.operator("mfb.expr_previews", text="Unlocked Only"); op.unlocked_only = True
@@ -1631,6 +1784,7 @@ CLASSES = (MFB_ExprItem, MFB_Bookmark, MFB_ExprState, MFB_OT_expr_load, MFB_OT_e
            MFB_OT_expr_neutral, MFB_OT_expr_game_lod_preview, MFB_OT_expr_sculpt, MFB_OT_expr_apply_sculpt,
            MFB_OT_expr_apply_mesh, MFB_OT_expr_apply_collection, MFB_OT_expr_neutral_from_mesh,
            MFB_OT_expr_previews, MFB_OT_expr_delete_previews, MFB_OT_expr_branch, MFB_OT_expr_lock,
+           MFB_OT_expr_keep_overlaps,
            MFB_OT_expr_apply_neutral, MFB_OT_expr_match_joints, MFB_OT_expr_copy_joints, MFB_OT_expr_apply_skin,
            MFB_OT_expr_bookmark, MFB_OT_expr_bookmark_file, MFB_OT_expr_rom, MFB_OT_expr_settings_file,
            MFB_OT_expr_save_dna, MFB_OT_expr_export_fbx, MFB_UL_expressions, MFB_UL_bookmarks, MFB_PT_expression,
@@ -1644,6 +1798,8 @@ def register():
 
 
 def unregister():
+    _overlaps.clear()
+    _graphs.clear()
     del bpy.types.Scene.mfb_expr
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

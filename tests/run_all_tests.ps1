@@ -29,6 +29,7 @@ Run-Suite "DNA round trip" { & $py tests\dna_roundtrip.py "$arch\SKM_Face.dna" "
 Run-Suite "DNA editing" { & $py tests\dna_edit_test.py "$arch\SKM_Body.dna" }
 Run-Suite "Wrinkle masks" { if ($ueMasks) { & $py tests\check_wrinkle_masks.py $tmpl $masks $ueMasks } else { & $py tests\check_wrinkle_masks.py $tmpl $masks } }
 Run-Suite "Expression maths" { & $py tests\expression_core_test.py $tmpl }
+Run-Suite "Keep Combinations" { & $py tests\keep_combinations_test.py $tmpl }
 Run-Suite "Face features (Blender)" { & $blender -b --factory-startup --python tests\blender_face_features_test.py -- $tmpl }
 Run-Suite "Character library (Blender)" { & $blender -b --factory-startup --python tests\blender_library_test.py -- $arch "$out\library_test" }
 Run-Suite "Body rig (Blender)" { & $blender -b --factory-startup --python tests\blender_body_rig_test.py -- $arch "$out\body_rig" }
@@ -48,4 +49,7 @@ Run-Suite "Groom Exporter (Blender)" { & $blender -b --factory-startup --python 
 Run-Suite "Preferences (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_prefs_test.py }
 Run-Suite "Bake keys (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_bake_keys_test.py -- "$out\bake_keys" }
 Run-Suite "Bake Rig Animation (Blender)" { & $blender -b --factory-startup --python-exit-code 1 --python tests\blender_bake_test.py -- $arch "$out\bake" }
+Run-Suite "Bind maths" { & $py tests\bind_core_test.py }
+Run-Suite "Bind to Body (Blender)" { & $blender -b --factory-startup --python tests\blender_bind_test.py -- $arch "$out\bind" }
 Run-Suite "Unreal export (Blender)" { & $blender -b --factory-startup --python tests\blender_export_test.py -- $arch "$out\ue_export" $tmpl }
+Run-Suite "Unreal face curves script" { & $py tests\face_curves_script_test.py }

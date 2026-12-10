@@ -16,6 +16,13 @@ Add-ons → MetaHuman for Blender** shows the version and environment checks, an
    collection), meshes, shape keys, skin weights, materials with wrinkle maps, the face board,
    eye aim controls, and live RigLogic for face and body (correctives and twist joints).
 
+**Bind to Body** (under Character Assembler): skins the selected meshes (clothes, hair,
+jewellery) to the rig with the body's weights, from the nearest point on the body. Options:
+**Copy From Head Too** (face joints; Combine Skeletons), **Hair** (none, a vertex group, or whole
+meshes) handed over to the `head` joint along a band from `neck_01` (0) to `head` (1),
+**Influences per Vertex** (0: the body DNA's limit) and **Hide Body** (still exported). The meshes
+get an Armature modifier on the rig; the character's own meshes are left alone.
+
 ## Face Rig
 - **Face Board / Raw Attributes**: animate the board knobs, or the raw control attributes on
   `FACIAL_C_FacialRoot` (the curves Unreal reads).
@@ -38,7 +45,9 @@ Add-ons → MetaHuman for Blender** shows the version and environment checks, an
   from a mesh with the head's LOD 0 topology (a wrapped scan, say).
 - **Expression Poses**: pick an expression, **Sculpt Expression**, sculpt the copy, **Apply
   Sculpt**. The sculpt becomes the expression's corrective shape. Propagation can keep the
-  combination shapes as they were (locked expressions are never changed). **Apply From Mesh**
+  combination shapes as they were (locked expressions are never changed). It keeps each
+  combination's own pose, but not a pose where two of them fire with no shape for both: the
+  panel counts those (*Can't keep N combined poses*), and its button lists them. **Apply From Mesh**
   takes the shape from any mesh with the head's LOD 0 topology; **Apply Collection** applies a
   collection of them, each named after its expression (`<expression>` or `SCULPT_<expression>`, or
   an `mfb_expression` property with the full name), expressions before the combination shapes that
@@ -75,8 +84,10 @@ on their own, so the exporter refuses that.
 
 ## Export to Unreal
 Writes the head and body DNA, the character FBX, the face animation curves as JSON, and
-`mfb_import_face_curves.py`. In Unreal, select an Animation Sequence and run that script
-with the JSON path to add the `CTRL_expressions_*` curves. With the head's DNA on its skeletal mesh and
+`mfb_import_face_curves.py`. In Unreal, select the Animation Sequence (only that one: the script changes and
+saves every selected one) and, in the Output Log set to Cmd, run `py "<folder>/mfb_import_face_curves.py" "<folder>/<name>_face_curves.json"`
+(set to Python: the same without `py`) to add the `CTRL_expressions_*` curves. The script checks the whole
+file first and changes nothing if it can't use it. With the head's DNA on its skeletal mesh and
 the MetaHuman face post-process anim blueprint, Unreal's RigLogic turns them into the same pose as in
 Blender. This works for the character FBX too: its morph targets are named `<mesh>__<channel>`
 (e.g. `head_lod0_mesh__jaw_open`), the names Unreal's RigLogic looks for, at full length even where
