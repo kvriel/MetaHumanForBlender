@@ -45,7 +45,9 @@ def expected(x: float) -> dict:
 FAIL_AT = {"frame": None}
 
 
-def fake_update_rig(arm, force=False):
+def fake_update_rig(arm, force=False, baked_too=False):
+    if rig.baked(arm) and not baked_too:             # as rig.update_rig: a baked character's rigs don't run
+        return False
     if FAIL_AT["frame"] is not None and bpy.context.scene.frame_current == FAIL_AT["frame"]:
         raise rig.RigUpdateError([("face", RuntimeError("stand-in failure"))])
     e = expected(arm.pose.bones["drv"].rotation_euler.x)
@@ -158,10 +160,14 @@ try:
 
     scene.frame_set(4)
     a.pose.bones["drv"].rotation_euler.y = 0.3      # an edit nobody keyed
+    with rig.handlers_paused():                     # an output edited by hand: the bake shows instead of it
+        a.pose.bones["out1"].location.x = 7.0
     r = bpy.ops.mfb.bake_rig(armature="A")
     check("Bake on A finishes", r == {"FINISHED"})
     check("the frame and an unkeyed edit come back", scene.frame_current == 4
           and close(a.pose.bones["drv"].rotation_euler.y, 0.3), scene.frame_current)
+    check("the frame shows the new bake at once, no frame change needed", matches(outputs(a))
+          and not close(a.pose.bones["out1"].location.x, 7.0), outputs(a))
     check("A's own action is untouched and still A's", user_keys(a) == keys_a and a.animation_data.action
           and not a.animation_data.action.get(bake.PROP_BAKE))
     acts = [n for n, owner in bake_state() if owner == "A"]
@@ -301,6 +307,50 @@ try:
         bake._strip = strip
     check("a bake that fails once a track exists leaves no track or action behind",
           "nothing changed" in r.get("ERROR", "") and state() == before and len(bpy.data.actions) == len(before[0]), r)
+    record = bake._record
+
+    def failing_record(*args):
+        raise RuntimeError("stand-in record failure")
+
+    shown = outputs(a)
+    bake._record = failing_record
+    try:
+        r = run(bpy.ops.mfb.bake_rig, armature="A")
+    finally:
+        bake._record = record
+    check("a bake that fails recording itself keeps the old bake, its record and what it shows",
+          "nothing changed" in r.get("ERROR", "") and state() == before and len(bpy.data.actions) == len(before[0])
+          and len(bake._bake_strips(a)) == 3 and outputs(a) == shown, (r, outputs(a), shown))
+
+    class StuckName:                                # a track whose name can't be set, last of the old bake's
+        name = "stuck"
+
+        def __setattr__(self, key, value):
+            raise RuntimeError("stand-in rename failure")
+
+    class Loose:
+        mute, action = False, None
+
+    found = bake._bake_strips(a)
+    real_strips = bake._bake_strips
+    bake._bake_strips = lambda arm: found + [(a, StuckName(), Loose())]
+    try:
+        r = run(bpy.ops.mfb.bake_rig, armature="A")
+    finally:
+        bake._bake_strips = real_strips
+    check("a bake that can't step the old one aside gives its names and mutes back",
+          "nothing changed" in r.get("ERROR", "") and state() == before and len(bake._bake_strips(a)) == 3
+          and not any(st.mute for _, _, st in bake._bake_strips(a)), r)
+    a["mfb_rig_lod"] = 0                            # an animated Face Rig LOD: other bones part way
+    a.keyframe_insert('["mfb_rig_lod"]', frame=1)
+    a["mfb_rig_lod"] = 1
+    a.keyframe_insert('["mfb_rig_lod"]', frame=6)
+    r = run(bpy.ops.mfb.bake_rig, armature="A")
+    a.keyframe_delete('["mfb_rig_lod"]', frame=1)
+    a.keyframe_delete('["mfb_rig_lod"]', frame=6)
+    del a["mfb_rig_lod"]
+    check("a bake over an animated Face Rig LOD is refused, nothing changed",
+          "LOD of A changes at frame" in r.get("ERROR", "") and state() == before and user_keys(a) == keys_a, r)
     own_track = next(t for t in a.animation_data.nla_tracks if t.name == bake.TRACK)
     own_track.is_solo = True
     r = run(bpy.ops.mfb.bake_rig, armature="A")
@@ -393,8 +443,14 @@ try:
           r == {"FINISHED"} and sorted(n for n, o in bake_state() if o == "A")
           == ["MFB_bake_A", "MFB_bake_A_A_head_shapes", "MFB_bake_A_A_head_wrinkles"], (baked_name, bake_state()))
 
+    b.pose.bones["drv"].rotation_euler.x += 0.5     # by hand on baked B: its rig doesn't run, the keys stay
+    bpy.context.view_layer.update()
+    held = outputs(b)
+    check("a control moved on a baked character doesn't move its outputs", not matches(held), held)
     r = bpy.ops.mfb.unbake_rig(armature="B")
     unbaked_b = r
+    check("Un-bake: the rig runs again at once, from the controls as they are now", matches(outputs(b))
+          and outputs(b) != held, outputs(b))
     check("Un-bake removes B's bake and leaves A's", r == {"FINISHED"} and not [1 for _, o in bake_state() if o == "B"]
           and bake.baked(b) is None and len([1 for _, o in bake_state() if o == "A"]) == 3
           and not any(t.name == bake.TRACK for t in b.animation_data.nla_tracks) and user_keys(b) == keys_b)
@@ -406,6 +462,16 @@ try:
     job.cancel()
     check("a stopped bake leaves another character as it was", close(b.pose.bones["out1"].location.x, 9.0),
           b.pose.bones["out1"].location.x)
+    scene.frame_set(4)                              # A baked, B not: the handlers on, the controls moved by hand
+    before_a = outputs(a)
+    a.pose.bones["drv"].rotation_euler.x += 0.25
+    b.pose.bones["drv"].rotation_euler.x += 0.25
+    bpy.context.view_layer.update()
+    after_a = outputs(a)
+    check("the live rig leaves the baked character alone", {k: v for k, v in after_a.items() if k != "drv"}
+          == {k: v for k, v in before_a.items() if k != "drv"}, (before_a, after_a))
+    check("... and runs the one that isn't baked", matches(outputs(b)), outputs(b))
+    scene.frame_set(4)
 
     labels, ops = [], []
 
@@ -422,13 +488,261 @@ try:
 
     from mfb.blender import ui
     ui.MFB_PT_face.draw(type("P", (), {"layout": Layout()})(), bpy.context)
+    with rig.handlers_paused():
+        scene.frame_set(7, subframe=0.5)            # half a frame past the bake's last frame
+    labels_at, ops_at = len(labels), len(ops)
+    ui.MFB_PT_face.draw(type("P", (), {"layout": Layout()})(), bpy.context)
+    del ops[ops_at:]
+    check("the panel flags a playhead half a frame past the bake", any(
+        "Frame 7.5 is outside the bake" in t and "last" in t for t in labels[labels_at:]), labels[labels_at:])
+    del labels[labels_at:]
+    with rig.handlers_paused():
+        scene.frame_set(4)
     check("the Face Rig panel offers Bake on both, Un-bake on the baked one",
           ops.count("mfb.bake_rig") == 2 and ops.count("mfb.unbake_rig") == 1
           and any("Baked frames 7-7" in t for t in labels), (ops, labels))
+    check("... says the baked one plays its bake, and that frame 4 is outside it",
+          labels.count("Playing baked animation: Un-bake to edit") == 1
+          and any("Frame 4 is outside the bake" in t and "first" in t for t in labels), labels)
 
+    r = run(bpy.ops.mfb.set_drive, armature="A", mode="RAW")
+    check("a baked character refuses another drive mode", "Un-bake" in r.get("ERROR", "")
+          and a.get(rig.PROP_DRIVE, "BOARD") == "BOARD", r)
+    from mfb.blender import expression_ui, pose_ui
+
+    def refused(cls):
+        return cls.execute.__qualname__.startswith("refuse_baked")
+
+    def editor_ops(module, base):
+        return [c for c in vars(module).values() if isinstance(c, type) and issubclass(c, base) and c is not base
+                and "execute" in c.__dict__]
+
+    pose_ops, expr_ops = editor_ops(pose_ui, pose_ui._PoseOp), editor_ops(expression_ui, expression_ui._ExprOp)
+    wrong = [c.bl_idname for c in pose_ops + expr_ops if refused(c) == (c.bl_idname in c.BAKE_OK)]
+    check("the Pose and Expression Editors refuse a baked character in every operator but those that only read",
+          not wrong and len(pose_ops) > 20 and len(expr_ops) > 20
+          and refused(pose_ui.MFB_OT_pose_edit) and refused(expression_ui.MFB_OT_expr_preview)
+          and refused(expression_ui.MFB_OT_expr_game_lod_preview) and not refused(pose_ui.MFB_OT_pose_validate),
+          wrong)
+    reports = []
+    me = type("Op", (), {"report": lambda self, kind, msg: reports.append(msg)})()
+    scene.mfb_pose.armature = a
+    r = pose_ui.MFB_OT_pose_update.execute(me, bpy.context)
+    check("... and say why", r == {"CANCELLED"} and reports == [rig.baked_message(a)], (r, reports))
+    scene.mfb_pose.armature = None
+
+    class Me:                                       # an operator run, for execute and bake_ok
+        def __init__(self, cls, **props):
+            self.__dict__.update(props)
+            self.cls = cls
+
+        def report(self, kind, msg):
+            reports.append(msg)
+
+        def bake_ok(self, context):
+            ok = self.cls.__dict__.get("bake_ok")
+            return bool(ok and ok(self, context))
+
+    a["mfb_head_dna"] = "stand-in"                  # what the Expression Editor needs to take the character
+    scene.mfb_expr.armature = a
+    meshes = len(bpy.data.meshes)
+    reports.clear()
+    X = expression_ui
+    results_ = [X.MFB_OT_expr_previews.execute(Me(X.MFB_OT_expr_previews), bpy.context),
+                X.MFB_OT_expr_bookmark.execute(Me(X.MFB_OT_expr_bookmark, action="APPLY"), bpy.context),
+                X.MFB_OT_expr_game_lod_preview.execute(Me(X.MFB_OT_expr_game_lod_preview), bpy.context)]
+    check("Preview Downstream, Apply Bookmark and the Game LOD preview refuse it, nothing made or switched",
+          results_ == [{"CANCELLED"}] * 3 and len(reports) == 3 and len(bpy.data.meshes) == meshes
+          and a.get(rig.PROP_DRIVE, "BOARD") == "BOARD", (results_, reports))
+    ok = {act: X.MFB_OT_expr_bookmark.bake_ok(Me(X.MFB_OT_expr_bookmark, action=act), bpy.context)
+          for act in ("ADD", "APPLY", "REMOVE", "PRESET_EYES", "PRESET_FULL")}
+    check("bookmarks can be removed and the presets added, but not Add (the raw controls may not be the baked "
+          "face) nor Apply", ok == {"ADD": False, "APPLY": False, "REMOVE": True, "PRESET_EYES": True,
+                                    "PRESET_FULL": True}, ok)
+    scene.mfb_expr.armature = None
+    del a["mfb_head_dna"]
+
+    removing = bake._remove_strip                   # the old bake can't all be removed, once the new is recorded
+    calls = []
+
+    def failing_remove(idb, track, strip):
+        calls.append(strip.name)
+        if len(calls) == 2:                         # the second old strip: the first is gone already
+            raise RuntimeError("stand-in removal failure")
+        return removing(idb, track, strip)
+
+    bake._remove_strip = failing_remove
+    try:
+        r2 = run(bpy.ops.mfb.bake_rig, armature="A")
+    finally:
+        bake._remove_strip = removing
+    left = [(idb.name, t.name) for idb in (a, HEADS["A"], HEADS["A"].data.shape_keys)
+            for t in idb.animation_data.nla_tracks if t.name != bake.TRACK and t.name.startswith(bake.TRACK)]
+    muted = [st.mute for idb in (a, HEADS["A"], HEADS["A"].data.shape_keys) for t in idb.animation_data.nla_tracks
+             if t.name.endswith(" (old)") for st in t.strips]
+    check("a bake whose old bake can't all be removed stands, recorded and shown, what is left of the old one muted",
+          r2 == {"FINISHED"} and len(calls) == 2 and bake.baked(a) == (1, 10) and len(bake._bake_strips(a)) == 3
+          and matches(outputs(a)) and len(left) == 2 and muted and all(muted), (r2, calls, left, muted))
+    for idb in (a, HEADS["A"], HEADS["A"].data.shape_keys):    # the user deletes what is left
+        for t in [t for t in idb.animation_data.nla_tracks if t.name != bake.TRACK and t.name.startswith(bake.TRACK)]:
+            idb.animation_data.nla_tracks.remove(t)
+    real_restore = bake.restore
+
+    def failing_restore(arm, scene, saved, shown=None):
+        if shown is not None:                       # putting the scene back once the new bake is written
+            raise RuntimeError("stand-in restore failure")
+        return real_restore(arm, scene, saved, shown)
+
+    bake.restore = failing_restore
+    try:
+        r2 = run(bpy.ops.mfb.bake_rig, armature="A")
+    finally:
+        bake.restore = real_restore
+    check("a bake written, the scene then not all put back, says so, not that nothing changed",
+          "baked, but" in r2.get("ERROR", "") and "nothing changed" not in r2.get("ERROR", "")
+          and bake.baked(a) == (1, 10) and len(bake._bake_strips(a)) == 3, r2)
+    with rig.handlers_paused():
+        scene.frame_set(4)
+
+    def bake_tracks(*idbs):
+        return [(idb.name, t.name, [st.mute for st in t.strips]) for idb in idbs if idb.animation_data
+                for t in idb.animation_data.nla_tracks if t.name.startswith(bake.TRACK)]
+
+    head_a, key_a = HEADS["A"], HEADS["A"].data.shape_keys
+    calls.clear()
+    bake._remove_strip = failing_remove
+    try:
+        r2 = run(bpy.ops.mfb.unbake_rig, armature="A")
+    finally:
+        bake._remove_strip = removing
+    left = bake_tracks(a, head_a, key_a)
+    check("an Un-bake that can't remove all the bake leaves the rig running and the rest muted",
+          r2 == {"FINISHED"} and bake.baked(a) is None and matches(outputs(a)) and left
+          and all(all(m) for _, _, m in left), (r2, left))
+    for idb in (a, head_a, key_a):                  # the user deletes what is left
+        for t in [t for t in idb.animation_data.nla_tracks if t.name.startswith(bake.TRACK)]:
+            idb.animation_data.nla_tracks.remove(t)
+    r2 = run(bpy.ops.mfb.bake_rig, armature="A")
+    head_a.parent = None                            # a baked head mesh taken out of the character, then Un-bake
+    r3 = run(bpy.ops.mfb.unbake_rig, armature="A")
+    check("Un-bake removes the bake of a head mesh moved out of the character too",
+          r2 == {"FINISHED"} and r3 == {"FINISHED"} and not bake_tracks(a, head_a, key_a), bake_tracks(a, head_a, key_a))
+    head_a.parent = a
+
+    r2 = run(bpy.ops.mfb.bake_rig, armature="A")
+    copy = a.copy()                                 # a copy of the armature alone: its record still names A's head
+    scene.collection.objects.link(copy)
+    r3 = bake.remove(copy)                          # what Un-bake does to its bake (the stand-in rig has no copy)
+    kept = bake_tracks(head_a, key_a)
+    check("Un-bake of a copy of the armature leaves the original's head playing its bake",
+          r2 == {"FINISHED"} and bake.baked(copy) is None and bake.baked(a) == (1, 10) and len(kept) == 2
+          and not any(any(m) for _, _, m in kept) and len(bake._bake_strips(a)) == 3, (r3, kept))
+    bpy.data.objects.remove(copy)
+
+    class Stuck:                                    # a strip whose mute can't be set
+        @property
+        def mute(self):
+            return False
+
+        @mute.setter
+        def mute(self, value):
+            raise RuntimeError("stand-in mute failure")
+
+    found = bake._bake_strips(a)
+    real_strips = bake._bake_strips
+    bake._bake_strips = lambda arm: [found[0], (found[1][0], found[1][1], Stuck())] + found[2:]
+    try:
+        r3 = run(bpy.ops.mfb.unbake_rig, armature="A")
+    finally:
+        bake._bake_strips = real_strips
+    check("an Un-bake that can't mute the bake changes nothing and says it is still baked",
+          "still baked" in r3.get("ERROR", "") and bake.baked(a) == (1, 10) and not found[0][2].mute,
+          (r3, bake.baked(a), found[0][2].mute))
+
+    class NoDelete:                                 # the armature, but its record can't be deleted
+        def __init__(self, arm):
+            object.__setattr__(self, "_arm", arm)
+
+        def __getattr__(self, key):
+            return getattr(self._arm, key)
+
+        def __contains__(self, key):
+            return key in self._arm
+
+        def __getitem__(self, key):
+            return self._arm[key]
+
+        def get(self, key, default=None):
+            return self._arm.get(key, default)
+
+        def __delitem__(self, key):
+            raise RuntimeError("stand-in record deletion failure")
+
+    found = bake._bake_strips(a)
+    bake._bake_strips = lambda arm: found
+    try:
+        bake.remove(NoDelete(a))
+        err = None
+    except RuntimeError as exc:
+        err = str(exc)
+    finally:
+        bake._bake_strips = real_strips
+    check("an Un-bake that can't drop the record leaves the bake playing, nothing muted",
+          err and bake.baked(a) == (1, 10) and not any(st.mute for _, _, st in bake._bake_strips(a)), err)
+
+    copy = a.copy()                                 # a copy of the armature alone, then the original un-baked
+    scene.collection.objects.link(copy)
+    shapes = next(st.action for idb, _, st in bake._bake_strips(a) if idb == key_a)
+    repeat = key_a.animation_data.nla_tracks.new()  # the user plays the baked shapes again, on a track of theirs
+    repeat.name = "Mine"
+    repeat.strips.new("again", 20, shapes)
+    r3 = run(bpy.ops.mfb.unbake_rig, armature="A")
+    rec = next(r.to_dict() for r in copy[bake.PROP_BAKE]["strips"] if r["id"] == key_a)     # read before it goes
+    repeat.name, repeat.strips[0].name = rec["track"], rec["strip"]     # ... named as the bake named its own
+    try:
+        bake.remove(copy)
+        err = None
+    except bake.Refused as exc:
+        err = str(exc)
+    check("Un-bake of a copy, the original un-baked first, leaves the original's head alone, a strip of the user's "
+          "included", r3 == {"FINISHED"} and err is None and bake.baked(copy) is None
+          and [t.name for t in key_a.animation_data.nla_tracks] == [rec["track"]], err)
+    key_a.animation_data.nla_tracks.remove(repeat)
+    bpy.data.objects.remove(copy)
+
+    r2 = run(bpy.ops.mfb.bake_rig, armature="A")    # a linked copy of the character: the same shape keys
+    copy, copy_head = a.copy(), head_a.copy()
+    scene.collection.objects.link(copy)
+    scene.collection.objects.link(copy_head)
+    copy_head.parent = copy
+    copy[bake.PROP_BAKE] = {**copy[bake.PROP_BAKE].to_dict(),
+                            "strips": [{**r, "id": copy_head if r["id"] == head_a else r["id"]}
+                                       for r in copy[bake.PROP_BAKE].to_dict()["strips"]]}
+    for t in list(key_a.animation_data.nla_tracks):  # the user deletes the shared shape-key bake
+        key_a.animation_data.nla_tracks.remove(t)
+    errs = []
+    for arm in (copy, a):
+        try:
+            bake.remove(arm)
+        except bake.Refused as exc:
+            errs.append(str(exc))
+    check("with the shared shape-key bake deleted, both a linked copy and the original un-bake",
+          r2 == {"FINISHED"} and not errs and bake.baked(a) is None and bake.baked(copy) is None, errs)
+    bpy.data.objects.remove(copy_head)
+    bpy.data.objects.remove(copy)
     del HEADS["A"]["wm_b"]                          # a wrinkle value the head doesn't have yet: the bake keys it
+    head_a = HEADS["A"]
+    head_a["wm_extra"] = 0.0                        # a wrinkle value of the user's, keyed, then edited by hand
+    head_a.keyframe_insert('["wm_extra"]', frame=1)
+    bpy.context.view_layer.update()                 # as the interface does after a change, before the next one
+    with rig.handlers_paused():
+        head_a["wm_extra"] = 0.7
+        b.pose.bones["drv"].rotation_euler.x = 0.123     # B's keyed driver, edited by hand
     r = bpy.ops.mfb.bake_rig(armature="A")          # the whole range again, for the file
     check("a bake keeps a wrinkle value it made and keys", r == {"FINISHED"} and "wm_b" in HEADS["A"])
+    check("... and the unkeyed edits of the user's own wrinkle value and of another character's keyed knob",
+          close(head_a["wm_extra"], 0.7) and close(b.pose.bones["drv"].rotation_euler.x, 0.123),
+          (head_a["wm_extra"], b.pose.bones["drv"].rotation_euler.x))
     path = out / "bake_keys_test.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
     probe = out / "probe.py"

@@ -25,13 +25,17 @@ from bpy.props import IntProperty, StringProperty
 
 from . import game_lod, rig
 
-PROP_BAKE = "mfb_bake"      # armature: {"start", "end"} of its bake; action: the armature it was baked for
+PROP_BAKE = rig.PROP_BAKE   # armature: {"start", "end", "strips"} of its bake; its rigs don't run meanwhile
 TRACK = "MFB Bake"          # the NLA track (and strip) playing a bake action
 SAME = 1e-7                 # a channel whose values stay within this is keyed once
 STEP_SECONDS = 0.1          # frames read per timer tick of the modal bake, at most this long
 
 
 _running = None                     # the bake in progress (modal), if any: one at a time
+
+
+class Written(Exception):
+    """The bake is written and stands, but what came after it failed."""
 
 
 class Refused(Exception):
@@ -143,7 +147,10 @@ def snapshot(arm, scene) -> dict:
     values, and unkeyed edits would be lost) and what they last wrote (bones, shape-key values, wrinkle values, even
     edited by hand since), with the input each rig last ran with."""
     objs = []
-    for obj in _inputs(arm):
+    # every character's controls in the scene: a bake sets frames for the whole scene, and an unkeyed edit of another
+    # character's animated knob would be lost too
+    others = [o for o in scene.objects if o != arm and o.type == "ARMATURE" and o.get(rig.PROP_RIG)]
+    for obj in dict.fromkeys(o for a in (arm, *others) for o in _inputs(a)):
         rec = {"obj": obj, "props": _floats(obj), "transform": [tuple(getattr(obj, p)) for p in _TRANSFORM]}
         if obj.pose is not None:
             rec["bones"] = [(pb.name, [tuple(getattr(pb, p)) for p in _TRANSFORM], _floats(pb))
@@ -161,18 +168,23 @@ def snapshot(arm, scene) -> dict:
     runs = {}
     for kind in ("body", "head"):
         rt = rig.cached_runtime(arm, kind)
-        if rt is not None:
+        if rt is not None:           # the runtime itself: sampling at another (animated) LOD builds another one
             written = None if rt.written is None else (rt.written[0].copy(), rt.written[1].copy())
-            runs[kind] = (rt.last_key, written)
+            runs[kind] = (rt, rt.last_key, written)
     maps = arm.get(rig.PROP_MAPS)
     return {"frame": scene.frame_current, "subframe": scene.frame_subframe, "objects": objs, "keys": keys,
             "wrinkles": wrinkles, "runs": runs, "maps": maps.to_dict() if maps is not None else None}
 
 
-def restore(arm, scene, saved: dict, keep=()) -> None:
+def restore(arm, scene, saved: dict, shown: dict | None = None) -> None:
     """Back to the saved frame and the character as it was. Its rigs are told they last ran with the saved inputs (and
     wrote what they had written), so they don't run again until those change; other characters' rigs aren't run.
-    `keep`: (object, property) of wrinkle values a new bake animates, kept even if the object didn't have them."""
+    `shown`: what a bake just written animates (targets()): the character plays it now, so the frame shows the new
+    keys there (bones, shape keys, wrinkle values), and only the rest is put back, the controls included."""
+    driven = {arm.pose.bones[i].name for i in shown["bones"]} if shown else set()
+    animated = shown["keys"] if shown else {}
+    with_maps = shown["maps"] if shown else {}
+    keyed = ("location", "rotation_euler", "scale")         # what the bake keys on a driven bone
     with rig.handlers_paused():
         scene.frame_set(saved["frame"], subframe=saved["subframe"])
         for rec in saved["objects"]:
@@ -186,23 +198,25 @@ def restore(arm, scene, saved: dict, keep=()) -> None:
                 if pb is None:
                     continue
                 for p, v in zip(_TRANSFORM, values):
-                    setattr(pb, p, v)
+                    if obj != arm or name not in driven or p not in keyed:
+                        setattr(pb, p, v)
                 for k, v in props.items():
                     pb[k] = v
         for key, v in saved["keys"].items():
-            if len(key.key_blocks) == len(v):
+            if key not in animated and len(key.key_blocks) == len(v):
                 key.key_blocks.foreach_set("value", v)
                 key.user.update_tag()
         for obj, values in saved["wrinkles"].items():
-            for k in [k for k in obj.keys() if k.startswith("wm_") and k not in values and (obj, k) not in keep]:
+            mapped = set(with_maps.get(obj, ()))           # the wrinkle values the new bake keys on it
+            for k in [k for k in obj.keys() if k.startswith("wm_") and k not in values and k not in mapped]:
                 del obj[k]
             for k, v in values.items():
-                obj[k] = v
+                if k not in mapped:
+                    obj[k] = v
             obj.update_tag()
-        for kind, (last, written) in saved["runs"].items():
-            rt = rig.cached_runtime(arm, kind)
-            if rt is not None:
-                rt.last_key, rt.written = last, written
+        for kind, (rt, last, written) in saved["runs"].items():
+            rig._runtimes[(rig.owner_key(arm), kind)] = rt
+            rt.last_key, rt.written = last, written
         if saved["maps"] is not None:
             arm[rig.PROP_MAPS] = saved["maps"]
         elif rig.PROP_MAPS in arm:
@@ -373,9 +387,11 @@ def _bake_strips(arm) -> list:
     found = []
     for rec in (info.get("strips", []) if info else []):
         idb, act = rec.get("id"), rec.get("action")
-        if idb is None or act is None or idb not in owned or idb.animation_data is None:
+        if idb is None or act is None or idb.animation_data is None:
             continue
         playing = [(t, st) for t in idb.animation_data.nla_tracks for st in t.strips if st.action == act]
+        if not playing or not _ours(arm, owned, idb, act, rec):
+            continue
         ours = [(t, st) for t, st in playing if t.name == rec.get("track") and st.name == rec.get("strip")]
         if len(ours) == 1:
             found.append((idb, *ours[0]))
@@ -387,17 +403,47 @@ def _bake_strips(arm) -> list:
     return found
 
 
-def _drop(arm, strips: list) -> int:
-    """Remove the armature's bake record and the given bake strips, a track once it holds nothing else, and actions
-    baked for the armature that nothing uses any more (a strip or object of the user's that plays one keeps it).
-    Returns how many actions went."""
+def _ours(arm, owned: list, idb, act, rec) -> bool:
+    """Whether a strip the bake recorded is this armature's to remove. A copy of the character (Shift+D, Alt+D, or the
+    armature alone) keeps the original's record, pointing at the original's meshes and shape keys where they weren't
+    copied, and the actions it didn't copy, marked with the armature they were baked for (act[PROP_BAKE]). So:
+    - on a datablock of the character's (`owned`), or one the action was baked for this armature (a mesh moved out of
+      the character since), with no other record naming the very same strip (datablock, action, track and strip
+      names), it is this bake's;
+    - on a datablock that isn't the character's, with an action baked for another armature, it is a reference the
+      copy inherited: left alone, whether or not the original is still baked;
+    - named by other records too: the action's mark decides, else the one character that has the datablock; if both
+      or neither have it, raises Refused rather than guess."""
+    mark = act.get(PROP_BAKE)
+    same = ("action", "track", "strip")
+    others = [o for o in bpy.data.objects if o != arm and o.type == "ARMATURE" and o.get(PROP_BAKE)
+              and any(r.get("id") == idb and all(r.get(k) == rec.get(k) for k in same)
+                      for r in o[PROP_BAKE].get("strips", []))]
+    if not others:
+        return idb in owned or mark == arm
+    if mark == arm:
+        return True
+    if mark in others:
+        return False
+    mine, theirs = idb in owned, [o for o in others if idb in _owned(o)]
+    if mine and not theirs:
+        return True
+    if theirs and not mine and len(theirs) == 1:
+        return False
+    raise Refused(f"{idb.name}'s baked strip is in the bake of {arm.name} and of "
+                  f"{', '.join(o.name for o in others)}: parent the mesh to the character it belongs to, or Un-bake "
+                  f"the other first")
+
+
+def _drop(arm, strips: list, keep_record: bool = False) -> int:
+    """Remove the armature's bake record (unless keep_record: a new bake's, already in place) and the given bake
+    strips, a track once it holds nothing else, and actions baked for the armature that nothing uses any more (a
+    strip or object of the user's that plays one keeps it). Returns how many actions went."""
     acts = {strip.action for _, _, strip in strips}
-    if PROP_BAKE in arm:            # the record points at the actions: a user of each until it goes
-        del arm[PROP_BAKE]
     for idb, track, strip in strips:
-        track.strips.remove(strip)
-        if not len(track.strips):
-            idb.animation_data.nla_tracks.remove(track)
+        _remove_strip(idb, track, strip)
+    if PROP_BAKE in arm and not keep_record:    # the record points at the actions: a user of each until it goes
+        del arm[PROP_BAKE]
     gone = 0
     for act in acts | {a for a in bpy.data.actions if a.get(PROP_BAKE) == arm}:
         if act.users == 0:
@@ -406,38 +452,105 @@ def _drop(arm, strips: list) -> int:
     return gone
 
 
+def _remove_strip(idb, track, strip) -> None:
+    """Remove a bake strip, and its track once that holds nothing else."""
+    track.strips.remove(strip)
+    if not len(track.strips):
+        idb.animation_data.nla_tracks.remove(track)
+
+
 def remove(arm) -> int:
-    """Remove the armature's bake. Returns how many actions went."""
-    return _drop(arm, _bake_strips(arm))
+    """Remove the armature's bake. Returns how many actions went. Its strips are muted and its record goes first, so
+    the rigs run again even if removing them fails part way: then raises Written (what is left is muted)."""
+    strips = _bake_strips(arm)
+    muted = []
+    try:
+        for _, _, strip in strips:
+            was = strip.mute
+            strip.mute = True
+            muted.append((strip, was))      # only those muted: they are put back
+        if PROP_BAKE in arm:
+            del arm[PROP_BAKE]
+    except BaseException:
+        _undo(lambda: None, [(lambda st=st, m=m: setattr(st, "mute", m)) for st, m in reversed(muted)])
+        raise
+    try:
+        return _drop(arm, strips)
+    except Exception as exc:
+        raise Written(f"un-baked, but the bake couldn't all be removed ({exc}): what is left of it is muted and plays "
+                      f"nothing") from exc
 
 
-def write(arm, what: dict, frames: np.ndarray, bones: np.ndarray, keys: dict, maps: dict) -> None:
-    """Make the new bake's actions and tracks, then drop the old bake. If anything fails on the way, what was made
-    goes and the old bake stays."""
+def write(arm, what: dict, frames: np.ndarray, bones: np.ndarray, keys: dict, maps: dict) -> str:
+    """Make the new bake's actions and tracks and record them as the bake, then remove the old bake. The old bake
+    steps aside first: its strips muted, its tracks and actions renamed, so the new ones take their names at once.
+    If anything fails before the new bake is recorded, what was made goes and the old bake is as it was, its record
+    included. Once it is recorded, the new bake stands: if the old one can't all be removed, returns why (what is left
+    of it stays muted), else ""."""
     check_playable(arm, what)
     old = _bake_strips(arm)
     start, end = int(frames[0]), int(frames[-1])
     read_ = {"bones": bones, "keys": keys, "maps": maps}
     made = []                       # ("action", action) / ("track", (datablock, track)), as each is made
     new = []                        # (action, its name, datablock, track, strip)
+    aside = []                      # (old track or action, its name), as each is renamed
+    muted = []                      # (old strip, its mute), as each is muted
+    before = arm.get(PROP_BAKE)
+    before = before.to_dict() if before is not None else None
     try:
+        # and the actions baked for the armature that nothing plays any more (left by an Un-bake): they go below
+        stale = [a for a in bpy.data.actions if a.get(PROP_BAKE) == arm and a.users == 0]
+        for _, _, strip in old:
+            was = strip.mute
+            strip.mute = True
+            muted.append((strip, was))
+        for thing in dict.fromkeys([t for _, t, _ in old] + [st.action for _, _, st in old if st.action is not None]
+                                   + stale):
+            was = thing.name
+            thing.name = f"{was} (old)"
+            aside.append((thing, was))      # only those renamed: they get their name back
         for idb, name, rows in _plan(arm, what):
             act, slot, fcurves = _new_action(name, idb, arm, made)
             for path, index, group, pick in rows:
                 _put(_new_fcurve(fcurves, path, index, group), frames, pick(read_))
             track, strip = _play(idb, act, slot, start, end, made)
             new.append((act, name, idb, track, strip))
+        _record(arm, start, end, new)
     except BaseException:
-        for kind, thing in reversed(made):
-            if kind == "track":
-                thing[0].animation_data.nla_tracks.remove(thing[1])
-            else:
-                bpy.data.actions.remove(thing)
+        def record():
+            if before is not None:
+                arm[PROP_BAKE] = before
+            elif PROP_BAKE in arm:
+                del arm[PROP_BAKE]
+
+        _undo(record, [(lambda x=t: x[0].animation_data.nla_tracks.remove(x[1])) if kind == "track"
+                       else (lambda x=t: bpy.data.actions.remove(x)) for kind, t in reversed(made)]
+              + [(lambda t=thing, n=name: setattr(t, "name", n)) for thing, name in reversed(aside)]
+              + [(lambda st=st, m=m: setattr(st, "mute", m)) for st, m in reversed(muted)])
         raise
-    _drop(arm, old)
-    for act, name, _, track, _ in new:  # made while the old bake held the names: take them now it's gone
-        act.name = name
-        track.name = TRACK
+    try:
+        _drop(arm, old, keep_record=True)
+    except Exception as exc:
+        return f"the old bake couldn't all be removed ({exc}): what is left of it is muted and plays nothing"
+    for thing, name in aside:       # what the old bake shared with the user's own (a strip of theirs on its track,
+        try:                        # an action something else plays) stays: its name back, made unique if taken
+            thing.name = name
+        except ReferenceError:      # removed with the old bake
+            continue
+    return ""
+
+
+def _undo(record, steps: list) -> None:
+    """Roll back: each step tried on its own, so one that fails doesn't stop the others, then the record."""
+    for step in [*steps, record]:
+        try:
+            step()
+        except Exception:
+            continue
+
+
+def _record(arm, start: int, end: int, new: list) -> None:
+    """The armature's bake record: its range and its strips (datablock, action, track and strip names)."""
     arm[PROP_BAKE] = {"start": start, "end": end,
                       "strips": [{"id": idb, "action": act, "track": track.name, "strip": strip.name}
                                  for act, _, idb, track, strip in new]}
@@ -467,15 +580,19 @@ class Bake:
             return False
         with rig.handlers_paused():
             self.scene.frame_set(int(self.frames[self.done]))
+            lods = (rig.rig_lod(self.arm, "body"), rig.rig_lod(self.arm, "head"))
+            if self.what is not None and lods != self.lods:     # an animated LOD: other bones and meshes from here
+                raise Refused(f"The Face Rig LOD of {self.arm.name} changes at frame {int(self.frames[self.done])} "
+                              f"(it is animated): bake a range where it doesn't, or remove its keys")
             if self.what is None:
                 for kind in ("body", "head"):       # only the rigs that run in this bake count
                     rt = rig.cached_runtime(self.arm, kind)
                     if rt is not None:
                         rt.last_key = None
-            rig.update_rig(self.arm, force=True)
+            rig.update_rig(self.arm, force=True, baked_too=True)     # a bake again reads the rigs, not the bake
             first = self.what is None
             if first:
-                self.what = targets(self.arm)
+                self.what, self.lods = targets(self.arm), lods
             bones, keys, maps = read(self.arm, self.what)
         if first:
             if not (self.what["bones"] or self.what["keys"] or self.what["maps"]):
@@ -490,15 +607,21 @@ class Bake:
         self.done += 1
         return self.done < len(self.frames)
 
-    def finish(self) -> None:
-        """Write the keys and put the frame and the character back."""
-        keep = ()
+    def finish(self) -> str:
+        """Write the keys: the character plays them from now on, its rigs held (rig.baked), and the frame shows them.
+        What the rigs read is put back as it was. If writing fails, everything is put back. Returns what is left of
+        the old bake, if it couldn't all be removed (write), else ""."""
         try:
-            write(self.arm, self.what, self.frames, np.stack(self.bones),
-                  {k: np.stack(v) for k, v in self.keys.items()}, {o: np.stack(v) for o, v in self.maps.items()})
-            keep = {(o, a) for o, attrs in self.what["maps"].items() for a in attrs}   # the new keys animate them
-        finally:
-            restore(self.arm, self.scene, self.saved, keep)
+            left = write(self.arm, self.what, self.frames, np.stack(self.bones),
+                         {k: np.stack(v) for k, v in self.keys.items()}, {o: np.stack(v) for o, v in self.maps.items()})
+        except BaseException:
+            restore(self.arm, self.scene, self.saved)
+            raise
+        try:
+            restore(self.arm, self.scene, self.saved, self.what)
+        except Exception as exc:
+            raise Written(f"baked, but the frame and the controls couldn't all be put back: {exc}") from exc
+        return left
 
     def cancel(self) -> None:
         restore(self.arm, self.scene, self.saved)
@@ -555,11 +678,15 @@ class MFB_OT_bake_rig(bpy.types.Operator):
     def _done(self) -> set:
         b = self._bake
         try:
-            b.finish()
+            left = b.finish()
+        except Written as exc:
+            self.report({"ERROR"}, f"{b.arm.name}: {exc}")
+            return {"FINISHED"}
         except Exception as exc:
             self.report({"ERROR"}, f"Bake failed, nothing changed: {exc}")
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Baked {b.arm.name}: frames {int(b.frames[0])}-{int(b.frames[-1])}")
+        done = f"Baked {b.arm.name}: frames {int(b.frames[0])}-{int(b.frames[-1])}"
+        self.report({"WARNING"} if left else {"INFO"}, f"{done}, but {left}" if left else done)
         return {"FINISHED"}
 
     def _failed(self, exc) -> set:
@@ -656,7 +783,7 @@ class MFB_OT_bake_rig(bpy.types.Operator):
 
 
 class MFB_OT_unbake_rig(bpy.types.Operator):
-    """Remove the character's baked actions (its own actions stay) and run the rig once"""
+    """Remove the character's baked actions (its own actions stay): its rigs run live again, from now"""
     bl_idname = "mfb.unbake_rig"
     bl_label = "Un-bake"
     bl_options = {"REGISTER", "UNDO"}
@@ -672,15 +799,25 @@ class MFB_OT_unbake_rig(bpy.types.Operator):
             self.report({"ERROR"}, f"A bake of {_running.arm.name} is running: wait for it, or press Esc, then try "
                         f"again")
             return {"CANCELLED"}
+        left = ""
         try:
             n = remove(arm)
         except Refused as exc:
             self.report({"ERROR"}, f"Nothing removed: {exc}")
             return {"CANCELLED"}
+        except Written as exc:
+            n, left = 0, str(exc)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Un-bake failed, {arm.name} is still baked: {exc}")
+            return {"CANCELLED"}
+        done = f"{arm.name}: {left}" if left else f"Removed {n} baked actions of {arm.name}"
         try:
             rig.update_rig(arm, force=True)
         except rig.RigUpdateError as exc:
-            self.report({"WARNING"}, f"Removed {n} baked actions of {arm.name}; the rig then failed: {exc}")
+            self.report({"WARNING"}, f"{done}; the rig then failed: {exc}")
+            return {"FINISHED"}
+        if left:
+            self.report({"WARNING"}, done)
             return {"FINISHED"}
         self.report({"INFO"}, f"Removed {n} baked actions of {arm.name}")
         return {"FINISHED"}

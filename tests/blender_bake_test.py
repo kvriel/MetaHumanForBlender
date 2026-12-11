@@ -13,6 +13,7 @@ export, its head and body renamed SKM_Face.dna and SKM_Body.dna) checks them on 
 import json
 import subprocess
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -93,14 +94,14 @@ def diff(x, y) -> float:
 
 def baked_vs_live(arm, sc):
     """Per sampled frame: (keys played with the rig held, what update_rig writes), and the largest difference."""
-    rig.update_rig(arm, force=True)
+    rig.update_rig(arm, force=True, baked_too=True)
     what = bake.targets(arm)
     worst, rows = 0.0, {}
     for f in FRAMES:
         with rig.handlers_paused():
             sc.frame_set(f)
             played = sample(arm, what)
-            rig.update_rig(arm, force=True)
+            rig.update_rig(arm, force=True, baked_too=True)
             live = sample(arm, what)
         worst = max(worst, diff(played, live))
         rows[f] = played
@@ -156,7 +157,7 @@ try:
     def body_pose(f):
         with rig.handlers_paused():
             sc.frame_set(f)
-            rig.update_rig(arm, force=True)
+            rig.update_rig(arm, force=True, baked_too=True)
         pbs = arm.pose.bones
         return np.array([[*pbs[i].location, *pbs[i].rotation_euler, *pbs[i].scale] for i in body], np.float32)
 
@@ -170,6 +171,19 @@ try:
           f"{arm.pose.bones[body[i]].name}: moves {np.abs(live8 - live1)[i].max():.2e}, baked: {row is not None}")
     check("the board's and the armature's own actions are untouched", own_keys(board) == board_keys
           and own_keys(arm) == arm_keys)
+    sc.frame_set(5)                                 # the handlers on: a knob moved by hand on the baked character
+    held = sample(arm, what)
+    jaw = board.pose.bones["CTRL_C_jaw"]
+    jaw.location[1] = 0.0
+    bpy.context.view_layer.update()
+    check("a knob moved on the baked character doesn't move the face: the bake plays",
+          diff(sample(arm, what), held) <= TOL, f"moved {diff(sample(arm, what), held):.2e}")
+    curves = Path(tempfile.mkdtemp()) / "curves"    # a folder that doesn't exist: a refused export makes none
+    r = run(bpy.ops.mfb.export_unreal, directory=str(curves), armature=arm.name, character=False, dna=False)
+    check("exporting the face curves of the baked character is refused, nothing written",
+          rig.baked_message(arm) in r.get("ERROR", "") and not curves.exists(), r)
+    curves.parent.rmdir()
+    sc.frame_set(5)
     first = marked(arm)
 
     r = run(bpy.ops.mfb.bake_rig, armature=arm.name)
@@ -187,9 +201,34 @@ try:
     r = run(bpy.ops.mfb.bake_rig, armature=other.name)
     check("a second character bakes on its own", r == {"FINISHED"} and marked(arm) == first and marked(other)
           and not set(marked(other)) & set(first))
+    other_board = bpy.data.objects[other[rig.PROP_BOARD_NAME]]
+    other_board.pose.bones["CTRL_C_jaw"].location[1] = other_board["mfb_board_unit"]   # by hand, while baked
+    bpy.context.view_layer.update()
+    still = sample(other, bake.targets(other))
     r = run(bpy.ops.mfb.unbake_rig, armature=other.name)
     check("Un-bake removes the second character's bake only", r == {"FINISHED"} and not marked(other)
           and marked(arm) == first)
+    check("... and its rig runs at once, from the knob moved while it was baked",
+          diff(sample(other, bake.targets(other)), still) > 1e-3)
+
+    sc.frame_set(1)                                 # an animated Face Rig LOD on the second character, not baked
+    other[rig.PROP_LOD] = 0
+    other.keyframe_insert(f'["{rig.PROP_LOD}"]', frame=1)
+    other[rig.PROP_LOD] = 1
+    other.keyframe_insert(f'["{rig.PROP_LOD}"]', frame=8)
+    sc.frame_set(1)
+    pb = other.pose.bones[min(rig.driven_bones(rig.cached_runtime(other, "head")))]
+    with rig.handlers_paused():
+        pb.location.x += 0.01                       # a driven bone edited by hand
+    edited = tuple(pb.location)
+    r = run(bpy.ops.mfb.bake_rig, armature=other.name)
+    bpy.context.view_layer.update()                 # the first update after: the rig doesn't run again
+    check("a bake over an animated Face Rig LOD is refused, and the rig keeps a hand edit after it",
+          "LOD of BK2" in r.get("ERROR", "") and np.allclose(tuple(pb.location), edited, atol=1e-7),
+          f"{r}, {tuple(pb.location)} vs {edited}")
+    other.keyframe_delete(f'["{rig.PROP_LOD}"]', frame=1)
+    other.keyframe_delete(f'["{rig.PROP_LOD}"]', frame=8)
+    other[rig.PROP_LOD] = 0
 
     arm[rig.PROP_DRIVE] = "RAW"                     # Raw Attributes mode: the raw attributes animated
     root = arm.pose.bones[rig.FACE_ROOT]
@@ -207,7 +246,7 @@ try:
         expect = {}
         for f in FRAMES:
             sc.frame_set(f)
-            rig.update_rig(arm, force=True)
+            rig.update_rig(arm, force=True, baked_too=True)
             b, k, m = sample(arm, what)
             expect[f] = {"bones": b[:50].ravel().tolist(), "maps": m[head.name].tolist(),
                          "keys": {n: v[:200].tolist() for n, v in k.items()}}
@@ -236,7 +275,7 @@ try:
     for f in (1, 8):
         with rig.handlers_paused():
             sc.frame_set(f)
-            rig.update_rig(arm, force=True)
+            rig.update_rig(arm, force=True, baked_too=True)
         sc.render.filepath = str(out / f"render_ref_{f}.png")
         bpy.ops.render.render(write_still=True)
         refs[f] = pixels(out / f"render_ref_{f}.png")
@@ -244,6 +283,8 @@ try:
     check("the live rig's frames 1 and 8 look different", r == {"FINISHED"}
           and float(np.abs(refs[1] - refs[8]).mean()) > 1e-3, f"mean difference {np.abs(refs[1] - refs[8]).mean():.4f}")
     sc.render.filepath = str(out / "render_")
+    root[attr] = 0.0                                # the user's raw jaw key changed after the bake, not baked again:
+    root.keyframe_insert(f'["{attr}"]', frame=8, group=rig.FACE_ROOT)   # the live rig would close the jaw
     path = out / "bake_test.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
     probe = out / "bake_probe.py"
@@ -284,6 +325,40 @@ try:
     check("and renders frames 1 and 8 as the live rig does (mean pixel difference within 1e-3)",
           res.returncode == 0 and worst <= 1e-3, f"mean difference {worst:.2e}" if worst < float("inf")
           else res.stderr[-400:])
+
+    names = {"arm": arm.name, "head": head.name, "board": board.name,
+             "bones": [arm.pose.bones[i].name for i in what["bones"][:50]], "maps": what["maps"][head],
+             "keys": {k.name: [kb.name for kb in k.key_blocks if kb != k.reference_key][:200] for k in what["keys"]}}
+    bpy.ops.wm.open_mainfile(filepath=str(path))    # opened again with the extension on: the rig leaves the bake
+    sc = bpy.context.scene
+
+    def frame_now():
+        a, h = bpy.data.objects[names["arm"]], bpy.data.objects[names["head"]]
+        b = [v for n in names["bones"] for p in ("location", "rotation_euler", "scale") for v in getattr(a.pose.bones[n], p)]
+        return {"bones": b, "maps": [h.get(m, 0.0) for m in names["maps"]],
+                "keys": {n: [bpy.data.shape_keys[n].key_blocks[kb].value for kb in kbs] for n, kbs in names["keys"].items()}}
+
+    def gap(got, want):
+        return max(float(np.abs(np.float32(got["bones"]) - np.float32(want["bones"])).max()),
+                   float(np.abs(np.float32(got["maps"]) - np.float32(want["maps"])).max()) if want["maps"] else 0.0,
+                   *(float(np.abs(np.float32(got["keys"][n]) - np.float32(v)).max()) for n, v in want["keys"].items()
+                     if v))
+
+    worst = gap(frame_now(), expect[sc.frame_current]) if sc.frame_current in expect else float("inf")
+    for f in FRAMES:                                # as opened, then on each frame: the bake, not the changed key
+        sc.frame_set(f)
+        worst = max(worst, gap(frame_now(), expect[f]))
+    reopened = bpy.data.objects[names["arm"]]
+    raw = reopened.pose.bones[rig.FACE_ROOT]
+    raw[attr] = 0.6                                 # the active input (Raw Attributes mode) moved by hand
+    bpy.context.view_layer.update()
+    worst = max(worst, gap(frame_now(), expect[FRAMES[-1]]))
+    check("opened again with the extension on, the file plays the bake, an input moved by hand included",
+          worst <= TOL and rig.baked(reopened) and reopened.get(rig.PROP_DRIVE) == "RAW",
+          f"largest difference {worst:.2e}")
+    r = run(bpy.ops.mfb.unbake_rig, armature=names["arm"])
+    check("... and Un-bake runs the rig from that input", r == {"FINISHED"}
+          and gap(frame_now(), expect[FRAMES[-1]]) > 1e-3, r)
 except Exception:
     traceback.print_exc()
     results.append(False)

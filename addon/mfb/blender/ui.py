@@ -246,14 +246,18 @@ class MFB_OT_assemble(bpy.types.Operator):
 
 
 class MFB_OT_reset_face(bpy.types.Operator):
-    """Move every face board control back to neutral"""
+    """Move every face board control back to neutral (but a baked character's)"""
     bl_idname = "mfb.reset_face"
     bl_label = "Reset Face"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
+        skipped = []
         for obj in bpy.data.objects:
             if obj.type == "ARMATURE" and obj.get(rig.PROP_RIG):
+                if rig.baked(obj):
+                    skipped.append(obj.name)
+                    continue
                 board = bpy.data.objects.get(obj.get(rig.PROP_BOARD_NAME, ""))
                 if board:
                     switches = set(board.get(faceboard.PROP_SWITCHES, []))
@@ -261,19 +265,25 @@ class MFB_OT_reset_face(bpy.types.Operator):
                         if pb.name not in switches:          # the follow head switches keep their setting
                             pb.location = (0.0, 0.0, 0.0)
                 rig.update_rig(obj, force=True)
+        if skipped:
+            self.report({"INFO"}, f"Left {', '.join(skipped)} as baked: Un-bake to edit")
         return {"FINISHED"}
 
 
 class MFB_OT_key_face(bpy.types.Operator):
-    """Insert keys at the current frame for the face board and eye aim (or the raw attributes in Raw mode)"""
+    """Insert keys at the current frame for the face board and eye aim (or the raw attributes in Raw mode), but a
+    baked character's"""
     bl_idname = "mfb.key_face"
     bl_label = "Key Face"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        count = 0
+        count, skipped = 0, []
         for obj in bpy.data.objects:
             if obj.type == "ARMATURE" and obj.get(rig.PROP_RIG):
+                if rig.baked(obj):
+                    skipped.append(obj.name)
+                    continue
                 if obj.get(rig.PROP_DRIVE, "BOARD") == "RAW":
                     if game_lod.previewing(obj):    # the face root's wrinkle values are the game LOD's meanwhile
                         game_lod.stop(obj)
@@ -281,7 +291,8 @@ class MFB_OT_key_face(bpy.types.Operator):
                     count += rig.key_face_root(obj)
                 else:
                     count += rig.key_face_board(obj)
-        self.report({"INFO"}, f"Keyed {count} channels at frame {context.scene.frame_current}")
+        self.report({"INFO"}, f"Keyed {count} channels at frame {context.scene.frame_current}"
+                    + (f"; left {', '.join(skipped)} as baked: Un-bake to edit" if skipped else ""))
         return {"FINISHED"}
 
 
@@ -297,6 +308,9 @@ class MFB_OT_set_drive(bpy.types.Operator):
     def execute(self, context):
         arm = bpy.data.objects.get(self.armature)
         if arm is None:
+            return {"CANCELLED"}
+        if rig.baked(arm):
+            self.report({"ERROR"}, rig.baked_message(arm))
             return {"CANCELLED"}
         arm[rig.PROP_DRIVE] = self.mode
         rig.update_rig(arm, force=True)
@@ -409,14 +423,18 @@ class MFB_PT_face(bpy.types.Panel):
             return
         for arm in rigs:
             box = layout.box()
+            span = bake.baked(arm)
             row = box.row()
             row.label(text=arm.name, icon="ARMATURE_DATA")
-            row.prop(arm, '["mfb_rig_lod"]', text="LOD")
+            sub = row.row()
+            sub.enabled = span is None                   # a baked character's rigs don't run
+            sub.prop(arm, '["mfb_rig_lod"]', text="LOD")
             if game_lod.previewing(arm):
                 box.label(text=f"Face shown at game LOD {game_lod.preview_lod(arm)} (Expression Editor)",
                           icon="HIDE_OFF")
             mode = arm.get(rig.PROP_DRIVE, "BOARD")
             row = box.row(align=True)
+            row.enabled = span is None
             for value, label in (("BOARD", "Face Board"), ("RAW", "Raw Attributes")):
                 op = row.operator("mfb.set_drive", text=label, depress=mode == value)
                 op.armature, op.mode = arm.name, value
@@ -441,12 +459,16 @@ class MFB_PT_face(bpy.types.Panel):
             row.enabled = bake.in_scene(arm, context.scene)     # a bake plays this scene's frames
             op = row.operator("mfb.bake_rig", icon="REC")
             op.armature = arm.name
-            span = bake.baked(arm)
             if span is not None:
                 op = row.operator("mfb.unbake_rig", text="Un-bake", icon="X")
                 op.armature = arm.name
-                box.label(text=f"Baked frames {span[0]}-{span[1]}: bake again after", icon="ACTION")
-                box.label(text="editing the animation or the rig")
+                col = box.column(align=True)
+                col.label(text=rig.BAKED_NOTE, icon="INFO")
+                col.label(text=f"Baked frames {span[0]}-{span[1]}; the controls don't move this rig")
+                frame = context.scene.frame_current + context.scene.frame_subframe
+                if not span[0] <= frame <= span[1]:
+                    col.label(text=f"Frame {frame:g} is outside the bake: the rig holds its "
+                                   f"{'first' if frame < span[0] else 'last'} baked pose", icon="ERROR")
         row = layout.row(align=True)
         row.operator("mfb.key_face", icon="KEY_HLT")
         row.operator("mfb.reset_face", icon="LOOP_BACK")

@@ -432,6 +432,10 @@ class MFB_OT_export_unreal(bpy.types.Operator):
             if fe < fs:   # checked first, so a refused export writes nothing
                 self.report({"ERROR"}, f"End frame {fe} is before Start frame {fs}: nothing was exported")
                 return {"CANCELLED"}
+            if rig.baked(arm):   # the curves are the face controls run through the rig, which a bake holds
+                self.report({"ERROR"}, f"{rig.baked_message(arm)}, or turn Face Animation Curves off: nothing was "
+                                       f"exported")
+                return {"CANCELLED"}
         out = Path(bpy.path.abspath(self.directory))
         out.mkdir(parents=True, exist_ok=True)
         name = arm.name.removesuffix("_head_rig").removesuffix("_body_rig").removesuffix("_rig")

@@ -382,6 +382,14 @@ class MFB_ExprState(bpy.types.PropertyGroup):
 
 class _ExprOp(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
+    # what only reads or files the editor's own state; the rest needs the live rig, so a baked character refuses it
+    # (an operator may also answer for one run: bake_ok, as Bookmark does for Remove and the presets)
+    BAKE_OK = ("mfb.expr_refresh", "mfb.expr_branch", "mfb.expr_lock", "mfb.expr_bookmark_file",
+               "mfb.expr_settings_file", "mfb.expr_save_dna", "mfb.expr_export_fbx")
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        rig.refuse_baked(cls, _arm, cls.BAKE_OK)
 
     @classmethod
     def poll(cls, context):
@@ -466,11 +474,14 @@ class MFB_OT_expr_game_lod_preview(_ExprOp):
     bl_idname = "mfb.expr_game_lod_preview"
     bl_label = "Preview Game LOD"
 
+    def bake_ok(self, context) -> bool:
+        return G.previewing(_arm(context))      # ending a preview (a file saved by an earlier version may hold both) is fine
+
     def execute(self, context):
         st = _st(context)
         arm = _arm(context)
         if G.previewing(arm):
-            G.stop(arm)
+            G.stop(arm)                         # a baked character plays its bake again (game_lod.stop)
             st.status = "Game LOD preview off"
             return {"FINISHED"}
         if arm.get(rig.PROP_EDITING) == "head":
@@ -1465,6 +1476,10 @@ class MFB_OT_expr_bookmark(_ExprOp):
     bl_label = "Bookmark"
     action: EnumProperty(items=(("ADD", "Add", ""), ("APPLY", "Apply", ""), ("REMOVE", "Remove", ""),
                                 ("PRESET_EYES", "Eyes Preset", ""), ("PRESET_FULL", "Full Face Preset", "")))
+
+    def bake_ok(self, context) -> bool:
+        # Apply sets the raw controls, and Add saves them, which may not be the baked face shown
+        return self.action not in ("APPLY", "ADD")
 
     def execute(self, context):
         st = _st(context)
