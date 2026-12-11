@@ -76,6 +76,44 @@ measures its vertices with a weight of 0.5 or more. Delete the group to go back 
 region. The colours and the group stay out of [Export to Unreal](export-to-unreal.md) and the DNA.
 A colour attribute of your own keeps its name and goes to Unreal as before.
 
+## Transfer a painted texture to the head
+
+**Transfer Texture**, under Fit Report, bakes the base colour of other meshes onto the head's
+UVs: a head painted in another tool and conformed onto this one, say. The source meshes can have
+any topology and any UVs.
+
+1. **Select the painted mesh or meshes** in the 3D Viewport, in Object Mode. They need their
+   material, with the shader that holds the paint connected to the Material Output: its base
+   colour is what gets transferred, without lighting.
+2. **Set the resolution** of the new texture, and the **Ray Distance**: how far from the head's
+   surface, outside and inside, the source is looked for. A source about 1 cm from the head needs
+   more than 10 mm.
+3. **Click Transfer Texture.** Cycles bakes the source onto the head at its neutral (its Basis),
+   whatever expression the face shows. Each point of the head takes the colour of the source
+   surface nearest to it along its normal, outside or inside, dark paint included; where no source
+   lies within the ray distance (a hole, a wider gap), the head keeps its own base colour. The
+   status line gives what the rays hit, in % of the head's UV area and of the region.
+
+   The nearest surface is picked at the head's vertices (1 to 3 mm apart on the face) and
+   followed across each face between them: a nearer piece of a source that lies within one face of
+   the head and over none of its vertices can be missed, and a farther surface shows there
+   instead.
+
+Only the face region takes the transferred colour, the same region as Fit Report's, with a border
+that fades over **Feather** rings of vertices: a collar or a strand of hair on the source stays
+out of the head's texture. **Region to Vertex Group** (next to Restore Base Colour) puts the
+region into an `MFB Texture Region` vertex group to paint: while it exists, its weights say how
+much of the transferred colour each part of the head takes. Delete the group to go back to the
+face region.
+
+The result is a new image, `<material>_transferred_basecolor`, saved in a `textures` folder next
+to the .blend (packed into the .blend if it isn't saved yet). The head material shows it on every
+LOD through a few nodes the transfer adds; the base colour texture (`Head_Basecolor`) and the
+wrinkle maps stay as they were and are never overwritten. An expression's wrinkles show on the
+transferred paint as they did on the original, and where the transfer kept the base colour the
+head looks as before. A later transfer only changes the new texture; **Restore Base Colour**
+removes the added nodes.
+
 ## Things to keep in mind
 
 - Move vertices, but don't add or delete them: the DNA keeps a fixed vertex count for every mesh.
@@ -111,6 +149,34 @@ A colour attribute of your own keeps its name and goes to Unreal as before.
 - **The Fit Report numbers are large where the reference has no surface** (inside the mouth,
   behind the eyelids): those vertices measure to whatever lies nearest. Leave them out by painting
   your own region.
+- **"Select the source mesh(es)…"** (Transfer Texture). Select the painted meshes, not the
+  character's own: the head and the meshes parented to its rig are left out.
+- **"… has no material…"** (Transfer Texture). Give the source its painted material.
+- **"… Base Color comes from …"** or **"… surface isn't a Principled BSDF"** (Transfer Texture).
+  The head material isn't the one the assembler made: its Base Color must come from a texture,
+  through the wrinkle blend and the cavity and AO multiplies if any, or from nothing.
+- **"… surface is Mix Shader…, not one shader with a base colour"** (Transfer Texture). Connect
+  the shader that holds the paint to the source's Material Output.
+- **"… reads mapped coordinates"** (Transfer Texture). The head's base colour texture has a UV Map
+  or Mapping node on its Vector input: the transfer bakes onto the head's UVs as they are. Remove
+  that node, or bake the texture into those UVs first.
+- **"The nodes Transfer Texture added … were changed"**. One of them was deleted: click **Restore
+  Base Colour**, then transfer again. Renaming them is fine.
+- **"… is a copy of a node Transfer Texture added or relinked"**. A duplicated node carries the
+  transfer's mark too: delete the copy, then transfer again (or Restore).
+- **"… no longer comes from the nodes Transfer Texture added … as they were wired"**. A link to
+  or between the transfer's nodes was changed by hand: put it back, or click **Restore Base
+  Colour** and transfer again.
+- **"… the link into … is muted"**. A muted link on the way to the head's Base Color would be
+  replaced by the transfer and couldn't be given back: unmute or remove it first.
+- **"… is sheared"**. The source is turned under a parent scaled unevenly: apply its transform
+  (Object > Apply > All Transforms), then transfer again.
+- **Wrong colours inside the mouth or the nostrils, at the eyelid rims or between the lips**
+  after Transfer Texture. There another part of the face lies within the ray distance, and its
+  paint can be as near as the right one. Lower the Ray Distance, or paint those parts out of the
+  `MFB Texture Region` group.
+- **The transferred texture is gone after moving the .blend.** It is saved in `textures/` next to
+  the .blend, with a relative path: move that folder with it.
 - **The face board stopped moving the face.** Click **Face Board** in the Face Rig panel.
 - **The neck changed back near the body.** That is **Keep Neck Seam**: the seam stays on the body.
   To move the neckline itself, turn it off. The body doesn't follow, so a warning says how far

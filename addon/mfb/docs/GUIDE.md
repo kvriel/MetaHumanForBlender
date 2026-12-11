@@ -73,7 +73,12 @@ For meshes bound with Bind to Body (one Armature modifier, plain linear skinning
   the head's neutral lies from a reference mesh of any topology, over the front of the face: median,
   90th percentile and largest distance in mm, and, with **Colour the Head**, the distances on the
   head (Solid shading, Color > Attribute). **Region to Vertex Group** makes the measured region a
-  vertex group, `MFB Fit Region`, to paint.
+  vertex group, `MFB Fit Region`, to paint. **Transfer Texture** bakes the base colour of the
+  selected meshes (a painted head conformed onto this one) onto the head's UVs, within the face
+  region or an `MFB Texture Region` vertex group, into a new texture the head material shows
+  through a few added nodes; where no source lies within the ray distance, the head keeps its own
+  colour. The wrinkle maps keep working, `Head_Basecolor` is never overwritten, and **Restore Base
+  Colour** removes the added nodes.
 - **Expression Poses**: pick an expression, **Sculpt Expression**, sculpt the copy, **Apply
   Sculpt**. The sculpt becomes the expression's corrective shape. Propagation can keep the
   combination shapes as they were (locked expressions are never changed). It keeps each

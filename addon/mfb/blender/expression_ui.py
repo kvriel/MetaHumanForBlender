@@ -368,6 +368,15 @@ class MFB_ExprState(bpy.types.PropertyGroup):
                                           "colour attribute (Viewport Shading > Color > Attribute)")
     fit_full_mm: FloatProperty(name="Red At (mm)", default=10.0, min=0.1, soft_max=50.0,
                                description="Fit Report: the distance shown in red; 0 mm is blue")
+    transfer_size: EnumProperty(name="Resolution", default="4096", items=(
+        ("1024", "1024", ""), ("2048", "2048", ""), ("4096", "4096", ""), ("8192", "8192", "")),
+        description="Transfer Texture: the size of the new base colour texture, in pixels")
+    transfer_distance_mm: FloatProperty(name="Ray Distance (mm)", default=20.0, min=0.1, soft_max=100.0,
+                                        description="Transfer Texture: how far from the head's surface, outside "
+                                                    "and inside, the selected meshes are looked for")
+    transfer_feather: IntProperty(name="Feather", default=4, min=0, soft_max=20,
+                                  description="Transfer Texture: how many rings of vertices the border of the "
+                                              "region fades over")
     source_collection: PointerProperty(type=bpy.types.Collection, name="Collection",
                                        description="Meshes named <expression> or SCULPT_<expression>, for "
                                                    "Apply Collection")
@@ -1915,6 +1924,16 @@ class MFB_PT_expression(bpy.types.Panel):
             sub.active = st.fit_colours
             sub.prop(st, "fit_full_mm")
             box.operator("mfb.expr_fit_region", icon="GROUP_VERTEX")
+            box = layout.box()
+            box.label(text="Select the painted mesh(es), then:")
+            box.operator("mfb.expr_texture_transfer", icon="TEXTURE")
+            row = box.row(align=True)
+            row.prop(st, "transfer_size", text="")
+            row.prop(st, "transfer_distance_mm")
+            box.prop(st, "transfer_feather")
+            row = box.row(align=True)
+            row.operator("mfb.expr_texture_region", icon="GROUP_VERTEX")
+            row.operator("mfb.expr_texture_restore", icon="LOOP_BACK")
         elif st.mode == "SKIN":
             layout.label(text="Weight-paint the head (and selected meshes), then:")
             layout.operator("mfb.expr_apply_skin", icon="MOD_VERTEX_WEIGHT")
