@@ -362,6 +362,12 @@ class MFB_PoseState(bpy.types.PropertyGroup):
 
 class _PoseOp(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
+    # what only reads or files the editor's own state; the rest needs the live rig, so a baked character refuses it
+    BAKE_OK = ("mfb.pose_unpack", "mfb.pose_finish", "mfb.pose_copy", "mfb.pose_validate", "mfb.pose_export")
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        rig.refuse_baked(cls, _arm, cls.BAKE_OK)
 
     @classmethod
     def poll(cls, context):

@@ -1583,6 +1583,93 @@ try:
         check("a bone posed during the preview on a joint only its LOD drives, the face rig running, keeps that pose "
               "when the preview ends after saving and reopening", not G.previewing(arm) and abs(x - 0.45) < 1e-6,
               f"{only_name} at {x:.3f}")
+
+    # --- baked characters (bake.py: a baked one plays its bake, its rigs held)
+    if smile is not None:
+        def two(names):
+            reset_scene()
+            sc = bpy.context.scene
+            sc.frame_start = sc.frame_end = sc.frame_current = 1
+            return [assemble(AssembleOptions(head_dna=head_path, name=n, materials=False))["armatures"]["head"]
+                    for n in names]                     # with a face board: a rig the bake takes (Raw mode here)
+
+        def pose_keyed(a, control):
+            """pose(), keyed: assembly keys the raw attributes, so an unkeyed value wouldn't last a frame change."""
+            pose(a, control)
+            a.pose.bones[rig.FACE_ROOT].keyframe_insert(
+                f'["{rig.raw_attr_name(dna.definition.raw_control_names[control])}"]', frame=1, group=rig.FACE_ROOT)
+
+        u, v = two(("U2", "V2"))                        # U's head mesh moved to V, then V baked: V's bake has it
+        u_head = XU._head_mesh(u)
+        XU._set_raw(u, {})
+        neutral = shape_values(u_head)
+        pose_keyed(v, smile)
+        G.start(u, pose_ui.working_dna(u, "head"), 0)
+        u_head.parent = v
+        r = bpy.ops.mfb.bake_rig(armature=v.name)
+        shown = shape_values(u_head)
+        vb = v.pose.bones[min(rig.driven_bones(rig.cached_runtime(v, "head")))]
+        with rig.handlers_paused():
+            vb.location.x += 0.01                       # V's own bone, edited by hand: the preview never had it
+        edited = tuple(vb.location)
+        XU._set_raw(u, {})
+        G.stop(u)
+        check("a head mesh moved to another head, baked since, keeps that bake when the preview ends",
+              r == {"FINISHED"} and shown.max() > 0.5 and np.allclose(shape_values(u_head), shown, atol=1e-6),
+              f"max {shape_values(u_head).max():.2f}, {shown.max():.2f} in the bake")
+        check("... and that head's bones are left alone, a hand edit included",
+              np.allclose(tuple(vb.location), edited, atol=1e-7), f"{tuple(vb.location)} vs {edited}")
+
+        u, v = two(("U3", "V3"))                        # V baked first, then U's head mesh moved to it
+        u_head = XU._head_mesh(u)
+        XU._set_raw(u, {})
+        neutral = shape_values(u_head)
+        r = bpy.ops.mfb.bake_rig(armature=v.name)
+        G.start(u, pose_ui.working_dna(u, "head"), 0)
+        pose(u, smile)
+        u_head.parent = v
+        G.stop(u)
+        check("... one moved to a head baked before, which its bake doesn't have, gets back what it had",
+              r == {"FINISHED"} and np.allclose(shape_values(u_head), neutral, atol=1e-6),
+              f"max {shape_values(u_head).max():.2f}")
+
+        w, _ = two(("W2", "Y2"))                        # a preview on a baked character (a file saved by an earlier
+        w_head = XU._head_mesh(w)                       # version may hold both), its controls changed since the bake
+        sc = bpy.context.scene
+        sc.frame_end = 5                                # the smile keyed 0 at frame 1, 1 at frame 5, baked 1-5
+        pose(w, smile)
+        attr = rig.raw_attr_name(dna.definition.raw_control_names[smile])
+        root = w.pose.bones[rig.FACE_ROOT]
+        for f, val in ((1, 0.0), (5, 1.0)):
+            root[attr] = val
+            root.keyframe_insert(f'["{attr}"]', frame=f, group=rig.FACE_ROOT)
+        sc.frame_set(3)
+        r = bpy.ops.mfb.bake_rig(armature=w.name)
+        shown = shape_values(w_head)                    # the bake, at frame 3
+        G.start(w, pose_ui.working_dna(w, "head"), GAME)
+        with rig.handlers_paused():
+            XU._set_raw(w, {})                          # no run while baked: the raw controls alone
+        prop = bpy.data.objects.new("Keyed", None)      # another object's keyed value, edited by hand
+        bpy.context.scene.collection.objects.link(prop)
+        prop["v"] = 0.0
+        prop.keyframe_insert('["v"]', frame=1)
+        prop["v"] = 0.5
+        st = bpy.context.scene.mfb_expr
+        st.armature = w
+        st.game_lod = 0
+        moved = G.preview_lod(w)
+        r2 = bpy.ops.mfb.expr_game_lod_preview()
+        check("on a baked character the game LOD slider doesn't restart the preview, and Preview ends it",
+              r == {"FINISHED"} and moved == GAME and r2 == {"FINISHED"} and not G.previewing(w), f"{moved}, {r2}")
+        after = shape_values(w_head)
+        kept = prop["v"]
+        sc.frame_set(3)                                 # what playback shows at this frame
+        played = shape_values(w_head)
+        check("... the face shows what it showed as the preview started, the bake, not the controls, and another "
+              "object's unkeyed edit stays", r == {"FINISHED"} and np.allclose(after, shown, atol=1e-5)
+              and np.allclose(played, shown, atol=1e-5) and 0.05 < shown.max() < 0.95 and abs(kept - 0.5) < 1e-6,
+              f"max change {np.abs(after - shown).max():.2f}, bake max {shown.max():.2f}, kept {kept}")
+        check("... but Preview doesn't start one", refused(bpy.ops.mfb.expr_game_lod_preview) and not G.previewing(w))
 except Exception:
     traceback.print_exc()
     results.append(False)

@@ -15,6 +15,8 @@ Export to Unreal sends the character, its DNA and its face animation back to Unr
   With two armatures (`_body_rig` and `_head_rig`), the export finds the body rig first and writes
   no head DNA and no face animation.
 - Set the scene's **frame range** to the animation you want: it is what the face curves cover.
+- You don't need to [bake](face-rig.md#bake-the-animation-for-playback-and-rendering) first: the
+  export reads the face board or the raw attributes, as Unreal's RigLogic does.
 
 ![The Export to Unreal panel with step 1 marked: the Export to Unreal button](images/howto/steps/export.jpg)
 
@@ -38,6 +40,8 @@ Export to Unreal sends the character, its DNA and its face animation back to Unr
        joints are dropped: the status bar names each mesh with vertices left without any weight.
    - **Face Animation Curves:** `<name>_face_curves.json`, plus the Unreal script
      `mfb_import_face_curves.py`. **Start** and **End** set the frames; -1 uses the scene's range.
+     The curves come from the face rig run on each frame: a baked character must be un-baked first
+     ([Bake](face-rig.md#bake-the-animation-for-playback-and-rendering)).
 3. **Pick the output folder and click Export to Unreal** at the bottom right. The status bar says
    *Wrote … to …*.
 
@@ -146,6 +150,10 @@ what a level of detail keeps, use **Game LOD** in the Expression Editor
   before exporting.
 - **"End frame … is before Start frame …".** Swap **Start** and **End**, or fix the scene's frame
   range. Nothing was written.
+- **"…: Playing baked animation: Un-bake to edit (Face Rig panel), or turn Face Animation Curves
+  off".** The character is baked, and its face rig doesn't run while it plays the bake. Click
+  **Un-bake** in the Face Rig panel, export, then bake again; or export without the curves. Nothing
+  was written.
 - **The Output Log says the face curves come from a newer MetaHuman for Blender.** Use the
   `mfb_import_face_curves.py` from the same export folder as the JSON file: an older copy of the
   script can't read files from newer versions.

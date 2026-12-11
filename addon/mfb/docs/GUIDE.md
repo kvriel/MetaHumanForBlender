@@ -49,6 +49,13 @@ name; running the report with Colours off removes it. The frame and the pose are
   thickness, roll, corner sharpness, push/pull, teeth, lip shift, lips towards teeth and the mouth
   corners. Each frame shows how far its knob can move.
 - **Eyes Look at Aim**, **Board/Aim Follows Head**, **Key Face**, **Reset Face**.
+- **Bake Rig Animation**: keys what the face and body rigs give on every frame of the scene's range
+  (driven bones, head shape keys, wrinkle values) in `MFB_bake_*` actions played by **MFB Bake** NLA
+  tracks, so playback and rendering need no rig running. Your own keys stay. A baked character
+  plays its bake and its rigs stop (*Playing baked animation: Un-bake to edit*): the controls don't
+  move it, and the editors, the game LOD preview and the face-curve export refuse it. **Un-bake**
+  removes the bake and runs the rigs again; bake again after editing. <kbd>Esc</kbd> stops a bake
+  and changes nothing.
 - Dark marks along the eyelid crease when the eyes close: assemble the character again. Characters
   assembled with 1.0.7 or earlier keep normals of the DNA that point into the skin when the face folds.
 

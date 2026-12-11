@@ -51,6 +51,8 @@ SUITES = [
     ("LOD reach", "lod_reach_test.py", [TMPL]),
     ("Game LOD preview", "blender_game_lod_test.py", ["--", TMPL, str(OUT / "game_lod")]),
     ("Groom Exporter", "blender_groom_test.py", ["--", str(OUT / "groom")]),
+    ("Bake keys", "blender_bake_keys_test.py", ["--", str(OUT / "bake_keys")]),
+    ("Bake Rig Animation", "blender_bake_test.py", ["--", ARCH, str(OUT / "bake")]),
     ("Bind maths", "bind_core_test.py", []),
     ("Bind to Body", "blender_bind_test.py", ["--", ARCH, str(OUT / "bind")]),
     ("Left-handed DNA (Blender)", "blender_handedness_test.py", ["--", ARCH, str(OUT / "handedness")] + LEFT + DEFAULT),
