@@ -37,6 +37,12 @@ apart (ambiguous), and so are faces crossing the skin with no vertex under it. O
 the meshes at the worst frame (`MFB Penetration`, left out of Export to Unreal). That attribute is a
 diagnostic: it stays the report's even painted over, so paint in an attribute of your own under another
 name; running the report with Colours off removes it. The frame and the pose are given back.
+**Push Out** (under Bind to Body): moves the selected meshes' vertices that go under the skin back
+above it, by **Gap (mm)** (1 mm), their neighbours along with them over **Falloff (Rings)** (3), never
+those of the **Protect** vertex group; at the current frame, or each vertex at its deepest frame of a
+**Frame Range**. One undo step; the report on the armature and its colour attribute are refreshed.
+For meshes bound with Bind to Body (one Armature modifier, plain linear skinning) or not bound at all
+(current frame only); anything else is refused, by name.
 
 ## Face Rig
 - **Face Board / Raw Attributes**: animate the board knobs, or the raw control attributes on
