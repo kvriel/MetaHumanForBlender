@@ -1,0 +1,148 @@
+# Runs the checks that need no Epic data on every pull request and on every push to main. The full
+# suite needs Epic's archetype DNA files, which can't be here: it stays local (tests/run_all_tests.ps1).
+#
+#   static    no bpy in dna/ and core/, no Epic file tracked, every add-on file compiles (Python 3.11,
+#             Blender 4.2's)
+#   python    the plain-Python suites that need no DNA
+#   blender   the extension builds and validates, then the Blender suites that need no DNA, in the
+#             Blender release.yml builds with
+#
+# A suite passes when it exits 0, prints a [PASS], and prints no [FAIL] or Traceback
+# (tests/ci_run_suite.py). Nothing here downloads, caches or uploads Epic files, and nothing is tagged,
+# published or deployed: that stays in release.yml and pages.yml.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its run still going. Every other run has a group of its own, so
+# runs on main all finish: in a shared group, a third push would replace a second one still pending.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BLENDER_VERSION: "5.3.0"        # keep in step with release.yml
+  PYTHONUTF8: "1"
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: No bpy in dna/ and core/, no Epic file tracked
+        run: python tests/ci_run_suite.py -- python tests/ci_static_checks.py
+      - name: Every add-on file compiles
+        if: ${{ !cancelled() }}
+        run: python -m compileall -q addon
+      - name: The checks' own tests
+        if: ${{ !cancelled() }}
+        run: python tests/ci_run_suite.py -- python tests/ci_checks_test.py
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --disable-pip-version-check numpy
+      # Each step runs whatever the one before gave: one failing suite doesn't hide the others.
+      - name: Bind maths
+        if: ${{ !cancelled() }}
+        run: python tests/ci_run_suite.py -- python tests/bind_core_test.py
+      - name: Penetration maths
+        if: ${{ !cancelled() }}
+        run: python tests/ci_run_suite.py -- python tests/penetration_core_test.py
+      - name: Push Out maths
+        if: ${{ !cancelled() }}
+        run: python tests/ci_run_suite.py -- python tests/pushout_core_test.py
+      - name: Unreal face curves script
+        if: ${{ !cancelled() }}
+        run: python tests/ci_run_suite.py -- python tests/face_curves_script_test.py
+      - name: Normals maths
+        if: ${{ !cancelled() }}
+        run: python tests/ci_run_suite.py -- python tests/normals_core_test.py
+      - name: Fit Report maths
+        if: ${{ !cancelled() }}
+        run: python tests/ci_run_suite.py -- python tests/fit_core_test.py
+
+  blender:
+    runs-on: windows-latest          # as release.yml
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Blender is saved to the cache from pushes to main only: a pull request can read main's cache, not
+      # another pull request's, so that is the one worth keeping.
+      - name: Restore Blender
+        id: blender-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/blender
+          key: blender-${{ env.BLENDER_VERSION }}-windows-x64
+
+      - name: Download Blender
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          $v = "${{ env.BLENDER_VERSION }}"
+          $series = ($v -split '\.')[0..1] -join '.'
+          $zip = "${{ runner.temp }}\blender.zip"
+          Invoke-WebRequest "https://download.blender.org/release/Blender$series/blender-$v-windows-x64.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "${{ runner.temp }}\blender"
+          Remove-Item $zip
+
+      - name: Save Blender
+        if: steps.blender-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/blender
+          key: blender-${{ env.BLENDER_VERSION }}-windows-x64
+
+      - name: Find Blender
+        id: find-blender
+        run: |
+          $blender = (Get-ChildItem "${{ runner.temp }}\blender" -Recurse -Filter blender.exe | Select-Object -First 1).FullName
+          if (-not $blender) { throw "blender.exe not found" }
+          "BLENDER=$blender" >> $env:GITHUB_ENV
+          "OUT=${{ runner.temp }}\checks" >> $env:GITHUB_ENV
+
+      # Built first, from the checkout as it is: the suites below import the add-on and could leave caches in it.
+      - name: Build and validate the extension
+        run: |
+          $out = "$env:OUT\extension"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          & $env:BLENDER --factory-startup --command extension build --source-dir addon/mfb --output-dir $out
+          if ($LASTEXITCODE) { throw "extension build failed ($LASTEXITCODE)" }
+          $zip = Get-ChildItem $out -Filter "mfb-*.zip" | Select-Object -First 1
+          if (-not $zip) { throw "extension build made no mfb-*.zip" }
+          & $env:BLENDER --factory-startup --command extension validate $zip.FullName
+          if ($LASTEXITCODE) { throw "extension validate failed ($LASTEXITCODE)" }
+
+      # Each suite runs whatever the build and the suites before it gave, once Blender is there.
+      - name: Groom Exporter
+        if: ${{ !cancelled() && steps.find-blender.outcome == 'success' }}
+        run: python tests/ci_run_suite.py -- $env:BLENDER -b --factory-startup --python-exit-code 1 --python tests/blender_groom_test.py -- "$env:OUT\groom"
+      - name: Preferences
+        if: ${{ !cancelled() && steps.find-blender.outcome == 'success' }}
+        run: python tests/ci_run_suite.py -- $env:BLENDER -b --factory-startup --python-exit-code 1 --python tests/blender_prefs_test.py
+      - name: Updates
+        if: ${{ !cancelled() && steps.find-blender.outcome == 'success' }}
+        run: python tests/ci_run_suite.py -- $env:BLENDER -b --factory-startup --python-exit-code 1 --python tests/blender_updates_test.py

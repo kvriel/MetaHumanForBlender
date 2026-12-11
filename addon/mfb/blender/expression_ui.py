@@ -20,6 +20,7 @@ from mathutils import kdtree
 from ..core import dna_edit as E
 from ..core import expression as X
 from ..core import normals as N
+from ..core.space import UNIT_TO_METRES, Space
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
 from . import game_lod as G
@@ -352,6 +353,9 @@ class MFB_ExprState(bpy.types.PropertyGroup):
                             description="Advanced: how much of the edit propagation removes from correctives")
     match_joints: BoolProperty(name="Match Joints", default=True, description="Move joints with the reshaped face")
     transfer_lods: BoolProperty(name="Update Lower LODs", default=True)
+    keep_neck_seam: BoolProperty(name="Keep Neck Seam", default=True,
+                                 description="Keep the head's neck seam on the body: the seam's vertices stay where "
+                                             "the body has them, and the edit fades in over the 2 cm next to them")
     keep_sculpt: BoolProperty(name="Keep Sculpt Mesh", default=False)
     source_mesh: PointerProperty(type=bpy.types.Object, name="Mesh", poll=lambda s, o: o.type == "MESH",
                                  description="A mesh with the head's LOD 0 topology, for Apply From Mesh or "
@@ -382,6 +386,14 @@ class MFB_ExprState(bpy.types.PropertyGroup):
 
 class _ExprOp(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
+    # what only reads or files the editor's own state; the rest needs the live rig, so a baked character refuses it
+    # (an operator may also answer for one run: bake_ok, as Bookmark does for Remove and the presets)
+    BAKE_OK = ("mfb.expr_refresh", "mfb.expr_branch", "mfb.expr_lock", "mfb.expr_bookmark_file",
+               "mfb.expr_settings_file", "mfb.expr_save_dna", "mfb.expr_export_fbx")
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        rig.refuse_baked(cls, _arm, cls.BAKE_OK)
 
     @classmethod
     def poll(cls, context):
@@ -466,11 +478,14 @@ class MFB_OT_expr_game_lod_preview(_ExprOp):
     bl_idname = "mfb.expr_game_lod_preview"
     bl_label = "Preview Game LOD"
 
+    def bake_ok(self, context) -> bool:
+        return G.previewing(_arm(context))      # ending a preview (a file saved by an earlier version may hold both) is fine
+
     def execute(self, context):
         st = _st(context)
         arm = _arm(context)
         if G.previewing(arm):
-            G.stop(arm)
+            G.stop(arm)                         # a baked character plays its bake again (game_lod.stop)
             st.status = "Game LOD preview off"
             return {"FINISHED"}
         if arm.get(rig.PROP_EDITING) == "head":
@@ -1185,14 +1200,7 @@ class MFB_OT_expr_neutral_from_mesh(_ExprOp):
         before = _Geometry([head])
         try:
             local = _local(head, target)
-            shift = (local - _basis_coords(head)).astype(np.float32)
-            keys = head.data.shape_keys.key_blocks if head.data.shape_keys else []
-            for kb in keys:                         # each key keeps its offset from the Basis, as in Edit Mode
-                co = np.zeros(len(kb.data) * 3, np.float32)
-                kb.data.foreach_get("co", co)
-                kb.data.foreach_set("co", (co.reshape(-1, 3) + shift).ravel())
-            head.data.vertices.foreach_set("co", local.astype(np.float32).ravel())
-            head.data.update()
+            shift = _set_basis(head, local)
         except BaseException:
             before.restore()
             raise
@@ -1206,6 +1214,136 @@ class MFB_OT_expr_neutral_from_mesh(_ExprOp):
             self.report({"INFO"}, st.status)
             return {"FINISHED"}
         return done
+
+
+def _set_basis(obj, coords) -> np.ndarray:
+    """Give a mesh a new Basis (P, 3, its local space). Every shape key keeps its offset from the Basis, as in Edit
+    Mode. Returns how far each point moved."""
+    shift = (np.asarray(coords, np.float32) - _basis_coords(obj)).astype(np.float32)
+    for kb in obj.data.shape_keys.key_blocks if obj.data.shape_keys else []:
+        co = np.zeros(len(kb.data) * 3, np.float32)
+        kb.data.foreach_get("co", co)
+        kb.data.foreach_set("co", (co.reshape(-1, 3) + shift).ravel())
+    obj.data.vertices.foreach_set("co", np.asarray(coords, np.float32).ravel())
+    obj.data.update()
+    return shift
+
+
+SEAM_RADIUS_CM = 2.0        # Keep Neck Seam: how far from the seam a neutral edit fades in
+
+
+def _body_owner(arm):
+    """The armature holding the character's body: `arm` itself (one skeleton, or the head's own armature when it
+    carries the body DNA), or the body armature its bones follow (split skeletons). None for a head assembled alone."""
+    if arm.get(rig.PROP_BODY_DNA) or (arm.get("mfb_role") == "combined" and arm.get("mfb_dna_path")):
+        return arm
+    for pb in arm.pose.bones:
+        for con in pb.constraints:
+            t = con.target if con.name.startswith("mfb_follow_body") else None
+            if t is not None and (t.get(rig.PROP_BODY_DNA) or (t.get("mfb_role") == "body" and t.get("mfb_dna_path"))):
+                return t
+    return None
+
+
+def _body_dna(arm):
+    """The body's DNA as it is now: the body rig's working DNA, or for a body assembled without its rig, the DNA file
+    it was assembled from. None for a head assembled alone."""
+    owner = _body_owner(arm)
+    if owner is None:
+        return None
+    try:
+        if owner.get(rig.PROP_BODY_DNA):
+            return pose_ui.working_dna(owner, "body")
+        return read_dna(owner["mfb_dna_path"], blend_shapes=False)
+    except OSError:
+        return None                                     # the file is gone: what needs it says so (_body_path)
+
+
+def _body_path(arm) -> str | None:
+    """The body DNA file _body_dna reads."""
+    owner = _body_owner(arm)
+    return owner and (owner.get(rig.PROP_BODY_DNA) or owner.get("mfb_dna_path"))
+
+
+def _shared_joints(arm, dna) -> np.ndarray:
+    """(J bools) the joints of the head DNA `dna` that the body has too (spine_04, spine_05, neck, head, clavicles,
+    upper arms and their correctives in a MetaHuman): a head-only fit leaves them where they are, or the head and
+    body DNA would disagree on them. With no body DNA, the head's joints not named FACIAL_*, which are the body's in
+    a MetaHuman (the face's own neck joints are FACIAL_* too, under neck_01 and neck_02)."""
+    names = dna.definition.joint_names
+    body = _body_dna(arm)
+    if body is not None:
+        have = set(body.definition.joint_names)
+        return np.array([n in have for n in names], bool)
+    return np.array([not n.startswith("FACIAL_") for n in names], bool)
+
+
+def _source_path(owner, kind) -> str:
+    """The DNA file a character part was assembled from (before any edit), or its current one if that is gone."""
+    first = owner.get(pose_ui.ORIGINAL_PROP.format(kind=kind))
+    if first and Path(first).is_file():
+        return first
+    return owner[pose_ui.KIND_PROP[kind]] if owner.get(pose_ui.KIND_PROP[kind]) else owner["mfb_dna_path"]
+
+
+SEAM_PAIR_M = 1e-3          # a head boundary vertex this close to the body's boundary (in the files assembled) meets it
+SEAM_GAP_CM = 1e-3          # a seam vertex further than this from the body's is off it
+NEUTRAL_TOL_CM = 1e-4       # a neutral that moved no further than this (1 µm: float precision) hasn't changed
+
+
+def _neck_seam(arm, dna, space, meshes) -> tuple[dict[int, tuple[np.ndarray, np.ndarray]], str | None]:
+    """({head DNA mesh index: (its neck seam vertices, where the body has them now, in head DNA units)}, why the
+    seam can't be found, or None) for the head meshes `meshes` of the head DNA `dna` (`space`: its character
+    space). The seam is the head mesh's open boundary paired with one body mesh's (X.neck_seam), in the DNA files the
+    character was assembled from, so a seam an earlier edit moved is still found. ({}, None) for a head alone."""
+    owner = _body_owner(arm)
+    if owner is None:
+        return {}, None
+    body = _body_dna(arm)
+    if body is None:
+        return {}, f"the body's DNA file {_body_path(arm)} can't be read"
+    meshes = [k for k in meshes if dna.meshes[k] is not None]
+    parts = [b for b, m in enumerate(body.meshes) if m is not None]
+    try:
+        head_src = read_dna(_source_path(arm, "head"), blend_shapes=False, meshes=set(meshes))
+        body_src = read_dna(_source_path(owner, "body"), blend_shapes=False, meshes=set(parts))
+    except OSError as exc:
+        return {}, f"a DNA file the character was assembled from can't be read ({exc})"
+    hs, bs, bspace = Space.for_dna(head_src), Space.for_dna(body_src), rig.character_space(owner, body)
+    for b in parts:
+        if body_src.meshes[b] is None or len(body_src.meshes[b].positions) != len(body.meshes[b].positions):
+            return {}, f"the body's {body.definition.mesh_names[b]} no longer has the vertex count it was assembled with"
+    bodies = [(bs.points(body_src.meshes[b].positions),
+               X.boundary_loops(body_src.meshes[b].faces, body_src.meshes[b].layout_positions)) for b in parts]
+    out = {}
+    for k in meshes:
+        src, name = head_src.meshes[k], dna.definition.mesh_names[k]
+        if src is None or len(src.positions) != len(dna.meshes[k].positions):
+            return {}, f"the head's {name} no longer has the vertex count it was assembled with"
+        try:
+            idx, which, vert = X.neck_seam(hs.points(src.positions), X.boundary_loops(src.faces, src.layout_positions),
+                                           bodies, SEAM_PAIR_M)
+        except ValueError as exc:
+            return {}, f"{name}: {exc}"
+        now = body.meshes[parts[which]].positions[vert]
+        out[k] = (idx, _to_dna(space, _to_blender(bspace, now)))
+    return out, None
+
+
+def _cm_per_unit(dna) -> float:
+    """Centimetres per unit of the DNA's translations."""
+    return UNIT_TO_METRES.get(dna.descriptor.translation_unit, 0.01) * 100.0
+
+
+def _seam_radius(dna) -> float:
+    """SEAM_RADIUS_CM in the DNA's translation unit."""
+    return SEAM_RADIUS_CM / _cm_per_unit(dna)
+
+
+def _seam_gap(dna, seam) -> float:
+    """How far (cm) the seam vertices of `dna` are from where the body has them, at most."""
+    return max((float(np.linalg.norm(dna.meshes[k].positions[i] - t, axis=1).max())
+                for k, (i, t) in seam.items() if len(i)), default=0.0) * _cm_per_unit(dna)
 
 
 class _Geometry:
@@ -1234,14 +1372,17 @@ class _Geometry:
 
 
 def _apply_neutral(op, context, head_geometry: _Geometry | None = None):
-    """Store the head's Basis as the DNA's neutral, then match joints and carry it to lower LODs. All or nothing:
-    if anything fails before the working copy is written, the working DNA, the lower LOD meshes, the bones and
-    `head_geometry` are given back, so the same edit can be applied again. Raises _Refused, with that done, when the
-    head can't take it (see _target_head) or a lower LOD has several meshes or another vertex count."""
+    """Store the head's Basis as the DNA's neutral, then match joints and carry it to lower LODs. With Keep Neck
+    Seam, the head's seam vertices stay on the body's (see _neck_seam), the edit fading in next to them, and the
+    head's Basis is given the same; joints the body has too never move (_shared_joints). All or nothing: if anything
+    fails before the working copy is written, the working DNA, the lower LOD meshes, the bones and the head (as
+    `head_geometry` has it, when given) are given back, so the same edit can be applied again. Raises _Refused, with
+    that done, when the head can't take it (see _target_head) or a lower LOD has several meshes or another vertex
+    count."""
     st = _st(context)
     arm = _arm(context)
     old_dna = _dna(arm)
-    lower, bones, saved = None, [], pose_ui.commits
+    lower, bones, saved, geometry = None, [], pose_ui.commits, head_geometry
     try:
         head, mi, why = _target_head(arm, shapes=False)
         if head is None:
@@ -1252,25 +1393,52 @@ def _apply_neutral(op, context, head_geometry: _Geometry | None = None):
         stored = old_dna.meshes[mi].positions
         new = pose_ui.dna_positions(space, stored, _to_dna(space, basis), basis).astype(np.float64)
         old = old_dna.meshes[mi].positions.astype(np.float64)
+        dna = copy.deepcopy(old_dna)            # the working DNA changes only when the working copy is written
+        lods = _lod_meshes(arm, dna, mi) if st.transfer_lods else {}
+        seam, lost = _neck_seam(arm, dna, space, [mi, *lods])
+        keep = st.keep_neck_seam and bool(seam)
+        if st.keep_neck_seam and lost:
+            raise _Refused(f"Can't keep the neck seam: {lost}. Turn off Keep Neck Seam to apply anyway")
+        radius = _seam_radius(dna)
+        held = seam.get(mi) if keep else None
+        shown, still = new, NEUTRAL_TOL_CM / _cm_per_unit(dna)
+        if held is not None:
+            new = X.hold_seam(old, new, held[0], held[1], radius)
+            if np.abs(new - shown).max() > still:               # the head shows what the DNA gets
+                if geometry is None:
+                    geometry = _Geometry([head])
+                _set_basis(head, _to_blender(space, new))
         disp = new - old
-        if np.abs(disp).max() < 1e-6:
+        if np.abs(disp).max() < still and not (keep and _seam_gap(old_dna, seam) > SEAM_GAP_CM):
+            if new is not shown and np.abs(new - shown).max() > still:
+                st.status = "The neutral face has not changed: the head's neck was put back on the body"
+                op.report({"INFO"}, st.status)
+                return {"FINISHED"}
             op.report({"INFO"}, "The neutral face has not changed")
             return {"CANCELLED"}
-        dna = copy.deepcopy(old_dna)            # the working DNA changes only when the working copy is written
-        msg = [f"neutral moved up to {np.abs(disp).max():.2f} cm"]
-        lods = _lod_meshes(arm, dna, mi) if st.transfer_lods else {}
+        msg = [f"neutral moved up to {np.linalg.norm(disp, axis=1).max() * _cm_per_unit(dna):.2f} cm"]
+        if held is not None:
+            msg.append(f"neck seam kept ({len(held[0])} vertices)")
         lower = _Geometry([o for o in lods.values() if o is not None])
         N.follow_mesh(dna.meshes[mi], new, skin=N.head_skin(dna.definition.mesh_names[mi]))      # normals follow
         if st.transfer_lods:
-            n = _transfer_to_lods(arm, dna, lods, old, disp)
+            n = _transfer_to_lods(arm, dna, lods, old, disp, seam if keep else {}, radius)
             msg.append(f"{n} lower LODs updated")
         if st.match_joints:
-            moves = X.match_joints(dna, mi, disp)
+            fixed = _shared_joints(arm, dna)
+            moves = X.match_joints(dna, mi, disp, fixed=fixed)
             X.apply_joint_moves(dna, moves)
             _move_bones(arm, dna, space, moves, bones)
-            msg.append(f"{int((np.abs(moves).sum(1) > 1e-6).sum())} joints matched")
+            msg.append(f"{int((np.abs(moves).sum(1) > 1e-6).sum())} joints matched"
+                       + (f", {int(fixed.sum())} shared with the body kept" if fixed.any() else ""))
+        gap = _seam_gap(dna, seam)
         pose_ui.replace_dna(arm, "head", dna)
         ex_commit(context, "Applied neutral: " + ", ".join(msg))
+        if lost:
+            op.report({"WARNING"}, f"The neck seam wasn't checked: {lost}")
+        elif gap > SEAM_GAP_CM:
+            op.report({"WARNING"}, f"The neck seam is up to {gap:.3f} cm off the body: turn on Keep Neck Seam and "
+                                   f"apply again to put it back")
     except BaseException as exc:
         if pose_ui.commits != saved:
             raise RuntimeError(f"The neutral was saved to the working copy, then this failed: {exc!r}") from exc
@@ -1278,7 +1446,7 @@ def _apply_neutral(op, context, head_geometry: _Geometry | None = None):
                lambda: rig.forget(arm, "head"),
                lower and lower.restore,
                bones and (lambda: _put_bones(arm, bones)),
-               head_geometry and head_geometry.restore])
+               geometry and geometry.restore])
         raise
     _refresh_normals(op, dna, space, {mi: head, **lods})
     return {"FINISHED"}
@@ -1319,8 +1487,10 @@ def _lod_meshes(arm, dna, mi) -> dict[int, object]:
     return out
 
 
-def _transfer_to_lods(arm, dna, lods: dict[int, object], lod0_rest, disp) -> int:
-    """Carry the LOD 0 neutral's move to the lower LOD meshes (`lods`, from _lod_meshes) and their objects."""
+def _transfer_to_lods(arm, dna, lods: dict[int, object], lod0_rest, disp, seam=None, radius: float = 0.0) -> int:
+    """Carry the LOD 0 neutral's move to the lower LOD meshes (`lods`, from _lod_meshes) and their objects. `seam`
+    ({mesh index: (vertices, where they go)}, from _neck_seam) holds each LOD's neck seam on the body, the move fading
+    in over `radius` (DNA units) next to it."""
     tree = kdtree.KDTree(len(lod0_rest))
     for i, p in enumerate(lod0_rest):
         tree.insert(p, i)
@@ -1338,8 +1508,12 @@ def _transfer_to_lods(arm, dna, lods: dict[int, object], lod0_rest, disp) -> int
     count = 0
     for k, obj in lods.items():
         m = dna.meshes[k]
-        moved = X.lod_transfer(lod0_rest, disp, m.positions.astype(np.float64), nearest=nearest)
-        N.follow_mesh(m, m.positions + moved, skin=N.head_skin(dna.definition.mesh_names[k]))
+        rest = m.positions.astype(np.float64)
+        pos = rest + X.lod_transfer(lod0_rest, disp, rest, nearest=nearest)
+        held = (seam or {}).get(k)
+        if held is not None and len(held[0]):
+            pos = X.hold_seam(rest, pos, held[0], held[1], radius)
+        N.follow_mesh(m, pos, skin=N.head_skin(dna.definition.mesh_names[k]))
         if obj is not None:
             co = _to_blender(space, m.positions).astype(np.float32)
             shift = co - _basis_coords(obj).astype(np.float32)
@@ -1408,10 +1582,12 @@ class MFB_OT_expr_match_joints(_ExprOp):
         space = _space(arm, dna)
         original = read_dna(arm.get("mfb_head_dna_original", arm["mfb_head_dna"]), meshes={mi})
         disp = dna.meshes[mi].positions.astype(np.float64) - original.meshes[mi].positions
-        moves = X.match_joints(dna, mi, disp)
+        fixed = _shared_joints(arm, dna)
+        moves = X.match_joints(dna, mi, disp, fixed=fixed)
         X.apply_joint_moves(dna, moves)
         _move_bones(arm, dna, space, moves)
-        ex_commit(context, f"Joints matching moved {int((np.abs(moves).sum(1) > 1e-6).sum())} joints")
+        ex_commit(context, f"Joints matching moved {int((np.abs(moves).sum(1) > 1e-6).sum())} joints"
+                           + (f", kept the {int(fixed.sum())} the body shares" if fixed.any() else ""))
         return {"FINISHED"}
 
 
@@ -1465,6 +1641,10 @@ class MFB_OT_expr_bookmark(_ExprOp):
     bl_label = "Bookmark"
     action: EnumProperty(items=(("ADD", "Add", ""), ("APPLY", "Apply", ""), ("REMOVE", "Remove", ""),
                                 ("PRESET_EYES", "Eyes Preset", ""), ("PRESET_FULL", "Full Face Preset", "")))
+
+    def bake_ok(self, context) -> bool:
+        # Apply sets the raw controls, and Add saves them, which may not be the baked face shown
+        return self.action not in ("APPLY", "ADD")
 
     def execute(self, context):
         st = _st(context)
@@ -1558,14 +1738,15 @@ class MFB_OT_expr_settings_file(_ExprOp):
         st = _st(context)
         if self.save:
             data = {"mode": st.mode, "propagation": st.propagation, "strength": st.strength,
-                    "match_joints": st.match_joints, "transfer_lods": st.transfer_lods, "rom_step": st.rom_step,
+                    "match_joints": st.match_joints, "transfer_lods": st.transfer_lods,
+                    "keep_neck_seam": st.keep_neck_seam, "rom_step": st.rom_step,
                     "locked": [e.name for e in st.expressions if e.locked],
                     "colours": {e.name: e.colour for e in st.expressions if e.colour != "NONE"},
                     "bookmarks": [{"name": b.name, "values": json.loads(b.values)} for b in st.bookmarks]}
             Path(self.filepath).write_text(json.dumps(data, indent=1), encoding="utf-8")
         else:
             data = json.loads(Path(self.filepath).read_text(encoding="utf-8"))
-            for k in ("mode", "propagation", "strength", "match_joints", "transfer_lods", "rom_step"):
+            for k in ("mode", "propagation", "strength", "match_joints", "transfer_lods", "keep_neck_seam", "rom_step"):
                 if k in data:
                     setattr(st, k, data[k])
             for e in st.expressions:
@@ -1719,7 +1900,7 @@ class MFB_PT_expression(bpy.types.Panel):
         if st.mode == "NEUTRAL":
             layout.label(text="Edit or sculpt the head's Basis, then:")
             col = layout.column(align=True)
-            col.prop(st, "match_joints"); col.prop(st, "transfer_lods")
+            col.prop(st, "match_joints"); col.prop(st, "transfer_lods"); col.prop(st, "keep_neck_seam")
             layout.operator("mfb.expr_apply_neutral", icon="CHECKMARK")
             row = layout.row(align=True)
             row.prop(st, "source_mesh", text="")

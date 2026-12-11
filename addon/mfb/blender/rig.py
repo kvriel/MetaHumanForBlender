@@ -6,6 +6,7 @@ evaluate RigLogic, then write bones, shape keys, face-root attributes and wrinkl
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 
 import bpy
 import numpy as np
@@ -34,6 +35,7 @@ PROP_BODY_RIG = "mfb_body_rig"      # armature: True to run the body RigLogic
 PROP_MUTED = "mfb_muted_solvers"    # armature: list of muted RBF solver names
 PROP_METRES = "mfb_metres"          # armature: True if assembled at 1 unit = 1 m, False at 1 unit = 1 cm
 PROP_BOUND = "mfb_bound"            # mesh object bound to the rig by Bind to Body: not a face mesh
+PROP_BAKE = "mfb_bake"              # armature: its bake (bake.py); its rigs don't run while it plays the bake
 PROP_UNITS = "mfb_units_version"    # armature: 2 once a metre DNA in centimetres is built at 100 units per metre
 UNITS_VERSION = 2
 PROP_AIM_SWITCH = "look_at"         # aim control: 0 = board drives eyes, 1 = aim target drives eyes
@@ -600,9 +602,46 @@ def face_result(arm):
     return rt, rt.rig.evaluate_gui(_eye_aim_gui(arm, rt, faceboard.read_gui(board)), quats)
 
 
-def update_rig(arm: bpy.types.Object, force: bool = False) -> bool:
+def baked(arm) -> bool:
+    """True while the character plays its baked animation (bake.py): its rigs don't run until it is un-baked, so
+    what plays is what renders without the add-on."""
+    return bool(arm.get(PROP_BAKE))
+
+
+BAKED_NOTE = "Playing baked animation: Un-bake to edit"     # the Face Rig panel's note on a baked row
+
+
+def baked_message(arm) -> str:
+    """Why a tool refuses a baked character: the panel's note, with the character's name."""
+    return f"{arm.name}: {BAKED_NOTE} (Face Rig panel)"
+
+
+def refuse_baked(cls, armature, allowed=()) -> None:
+    """Make an editor operator class (by its execute) refuse a baked character, with baked_message, unless its
+    bl_idname is in `allowed` (what only reads), or its bake_ok(context) says this run only reads.
+    `armature(context)` gives the character it works on."""
+    run = cls.__dict__.get("execute")
+    if run is None or getattr(cls, "bl_idname", "") in allowed:
+        return
+
+    def execute(self, context):
+        arm = armature(context)
+        ok = getattr(self, "bake_ok", None)
+        if arm is not None and baked(arm) and not (ok is not None and ok(context)):
+            self.report({"ERROR"}, baked_message(arm))
+            return {"CANCELLED"}
+        return run(self, context)
+
+    execute.__doc__ = run.__doc__
+    cls.execute = execute
+
+
+def update_rig(arm: bpy.types.Object, force: bool = False, baked_too: bool = False) -> bool:
     """Run the character's body and face rigs, each on its own: one that fails (its DNA file missing, say) doesn't
-    keep the other from running. Once both have run, a RigUpdateError names each rig that failed."""
+    keep the other from running. Once both have run, a RigUpdateError names each rig that failed. A baked character's
+    rigs don't run (its bake plays), unless baked_too (a bake reads them)."""
+    if baked(arm) and not baked_too:
+        return False
     wrote, failed = False, []
     for kind, update in (("body", update_body), ("face", update_face)):
         try:
@@ -650,6 +689,19 @@ def _on_update(*_args) -> None:
                     print(f"[mfb] RigLogic update failed for {arm.name}: {exc}")
     finally:
         _busy = False
+
+
+@contextmanager
+def handlers_paused():
+    """Keep the update handler from running rigs until the block ends: the frames a bake sets, say, would run every
+    character's rigs at each one."""
+    global _busy
+    was = _busy
+    _busy = True
+    try:
+        yield
+    finally:
+        _busy = was
 
 
 # --------------------------------------------------------------------------- setup
