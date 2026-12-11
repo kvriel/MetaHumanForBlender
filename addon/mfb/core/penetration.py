@@ -135,9 +135,11 @@ class Skin:
         else:
             self.edge_normals = np.zeros((0, 3, 3))
 
-    def classify(self, points, nearest, tri_index, mm_per_unit: float):
+    def classify(self, points, nearest, tri_index, mm_per_unit: float, normals: bool = False):
         """(signed_mm, ambiguous) for points whose nearest skin points are `nearest`, on triangles `tri_index`.
-        signed_mm < 0 is under the skin; ambiguous marks a nearest point on an open edge or vertex."""
+        signed_mm < 0 is under the skin; ambiguous marks a nearest point on an open edge or vertex. With
+        `normals`, also the unit pseudo-normal at each nearest point (zero where it has none: a degenerate
+        triangle, or normals that cancel out)."""
         p = np.asarray(points, np.float64).reshape(-1, 3)
         q = np.asarray(nearest, np.float64).reshape(-1, 3)
         ti = np.asarray(tri_index, np.int64)
@@ -154,6 +156,8 @@ class Skin:
         side = np.sign(((p - q) * normal).sum(-1))
         signed = np.linalg.norm(p - q, axis=1) * np.where(side == 0, 1.0, side) * mm_per_unit
         ambiguous = (on_edge & self.edges[ti]).any(1) | (at_vertex & self.open[corners]).any(1)
+        if normals:
+            return signed, ambiguous, _unit(normal)
         return signed, ambiguous
 
 
