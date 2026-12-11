@@ -123,15 +123,19 @@ try:
           attr is not None and attr.domain == "POINT" and head.data.color_attributes.active_color_name == attr.name
           and np.all(colours[region, 2] > 0.9) and np.allclose(colours[~region, :3], 0.35))
 
-    # --- a copy moved 5 mm along its normals: median about 5 mm
+    # --- a copy moved 5 mm along its normals: no vertex over 5 mm, most of the face at 5 mm
+    # Each vertex's own moved copy is 5 mm away, so nothing measures more. Where the face curves inwards (eye
+    # sockets, nostrils, lips), the moved surface folds closer than 5 mm, so the median depends on the head:
+    # 4.61 to 4.92 mm on four MetaHuman heads (on one, a brute-force point-to-triangle distance agrees within 0.0001 mm).
     normals = np.zeros(len(same.data.vertices) * 3, np.float32)
     same.data.vertices.foreach_get("normal", normals)
     moved = mesh_from("ref_5mm", basis + 0.005 * normals.reshape(-1, 3), head)
     st.fit_reference = moved
     run()
     rep5 = report()
-    check("a copy moved 5 mm along its normals: median about 5 mm", abs(rep5["median_mm"] - 5.0) < 0.1
-          and rep5["max_mm"] < 5.01 and rep5["p90_mm"] <= rep5["max_mm"], rep5)
+    check("a copy moved 5 mm along its normals: at most 5 mm, the 90th percentile at 5 mm, the median 4 to 5 mm",
+          rep5["max_mm"] < 5.01 and abs(rep5["p90_mm"] - 5.0) < 0.01 and 4.0 < rep5["median_mm"] <= rep5["p90_mm"],
+          rep5)
 
     # --- scaled ×1.1 together with the armature: the same vertices, distances ×1.1
     scale = Matrix.Scale(1.1, 4)
