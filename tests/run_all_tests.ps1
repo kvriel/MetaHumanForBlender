@@ -58,6 +58,8 @@ Run-Suite "Normals" { & $py tests\normals_core_test.py $tmpl }
 Run-Suite "Head normals (Blender)" { & $blender -b --factory-startup --python tests\blender_normals_test.py -- $tmpl "$out\normals" "$arch\SKM_Body.dna" }
 Run-Suite "Fit Report maths" { & $py tests\fit_core_test.py $tmpl "$arch\SKM_Face.dna" }
 Run-Suite "Fit Report (Blender)" { & $blender -b --factory-startup --python tests\blender_fit_report_test.py -- $tmpl "$out\fit_report" }
+Run-Suite "Transfer Texture maths" { & $py tests\texture_core_test.py }
+Run-Suite "Transfer Texture (Blender)" { & $blender -b --factory-startup --python tests\blender_texture_transfer_test.py -- "$arch\SKM_Face.dna" "$out\texture_transfer" }
 Run-Suite "Working DNA (Blender)" { & $blender -b --factory-startup --python tests\blender_working_dna_test.py -- "$arch\SKM_Face.dna" $tmpl "$out\working_dna" }
 Run-Suite "Working copy (Blender)" { & $blender -b --factory-startup --python tests\blender_working_copy_test.py -- "$arch\SKM_Face.dna" $tmpl "$out\working_copy" }
 Run-Suite "Centimetres (Blender)" { & $blender -b --factory-startup --python tests\blender_units_test.py -- $tmpl "$out\units" }
