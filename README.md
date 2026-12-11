@@ -8,8 +8,9 @@
 ![A MetaHuman woman with long dark blonde hair in Blender, smiling, posed from the face board beside it: the main board laid out like a face, with panels for lips, tongue and cheeks, and a second head of fine tweaker controls](docs/images/face_board.jpg)
 
 Bring your MetaHumans into Blender and make them your own: animate the face, sculpt new expressions, perfect how the body bends, style hair, then send it all back to
-Unreal Engine 5. The face and body rigs run live the whole time, so what you see in Blender is
-exactly what you get in Unreal.
+Unreal Engine 5. The face and body rigs run live while you animate, so what you see in Blender is
+exactly what you get in Unreal. Bake the animation to play and render it from keys; Un-bake to edit
+it again.
 
 **[Download the latest release](https://github.com/kvriel/MetaHumanForBlender/releases)** ·
 **[Website](https://kvriel.github.io/MetaHumanForBlender/)** ·

@@ -24,10 +24,16 @@ Save your .blend file first: your changes go into a working copy of the DNA next
    Blender only stores Edit Mode changes when you leave it.
 4. **Choose what follows the new shape:**
    - **Match Joints** (on by default) moves the face joints with the skin, so the rig still fits
-     the face. See [how joints are matched](joints-matching.md#how-joints-are-matched).
+     the face. See [how joints are matched](joints-matching.md#how-joints-are-matched). The joints
+     the head shares with the body (spine, neck, head, clavicles, upper arms) never move: the body
+     DNA has them too, and both files have to agree.
    - **Update Lower LODs** (on by default) carries the change to the lower levels of detail. Each
      vertex of a lower LOD moves by a blend of the four nearest LOD 0 vertices, weighted by how
      close they are.
+   - **Keep Neck Seam** (on by default) keeps the head joined to the body. The head's open edge at
+     the neck stays where the body's open edge is, at every LOD, and your change fades in over the
+     2 cm next to it. The head mesh is given the same shape, so you see what the DNA gets. It works
+     on a character assembled with its body; a head alone has no seam to keep.
 5. **Click Apply Neutral.** The status line says how far the face moved and how many LODs and
    joints were updated.
 6. **Check the result:** pick an expression in the list and click **Preview Selected** to see it
@@ -172,3 +178,14 @@ removes the added nodes.
 - **The transferred texture is gone after moving the .blend.** It is saved in `textures/` next to
   the .blend, with a relative path: move that folder with it.
 - **The face board stopped moving the face.** Click **Face Board** in the Face Rig panel.
+- **The neck changed back near the body.** That is **Keep Neck Seam**: the seam stays on the body.
+  To move the neckline itself, turn it off. The body doesn't follow, so a warning says how far
+  the seam ended up from the body.
+- **"The neck seam is up to … cm off the body".** You applied with **Keep Neck Seam** off, and the
+  head no longer meets the body at the neck. Turn it on and click **Apply Neutral** again (no need
+  to sculpt anything) to put the seam back.
+- **"Can't keep the neck seam: …".** The seam can't be found: a head or body mesh no longer has
+  the vertex count of the DNA file the character was assembled from, that file is gone and the
+  seam has moved since, or the body mesh covers the neck itself (a body DNA that includes the
+  head). Turn off **Keep Neck Seam** to apply anyway; a warning then says the seam wasn't
+  checked.

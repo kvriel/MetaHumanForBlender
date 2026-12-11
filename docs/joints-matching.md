@@ -37,6 +37,11 @@ weight the joint has on them (the weight is squared), and weights under 0.05 are
 that skins no vertices follows its skinned child joints, or else its parent. The joints keep their
 orientation; only their positions change.
 
+The joints the head shares with the body (spine_04, spine_05, neck_01, neck_02, head, the
+clavicles, the upper arms and their corrective joints) never move: the body DNA has them too, and
+Unreal needs both files to agree. They are the joints the body DNA has, or for a head assembled
+alone, the head's joints not named `FACIAL_`. The status line says how many were kept.
+
 ## Copy joint motion between expressions
 
 With the rig picked and the Joints Matching tab open (steps 1 and 2):

@@ -8,6 +8,7 @@
 - Joint matching (least squares): after the neutral face changes, each joint moves by the
   skin-weighted mean of its vertices' displacement (minimises sum w^2 |dv - t|^2).
 - LOD transfer: carry a LOD0 displacement to another LOD with inverse-distance weights.
+- Neck seam: the head's open boundary paired with the body's, and holding it there through a neutral edit.
 - LOD reach: what each expression still moves at a lower level of detail (shapes, joints, wrinkle maps).
 """
 from __future__ import annotations
@@ -266,8 +267,10 @@ def propagate(dna: DNA, graph, control: int, mesh_index: int, rest_delta: np.nda
 # --------------------------------------------------------------------------- neutral, joints, LODs
 
 
-def match_joints(dna: DNA, mesh_index: int, displacement: np.ndarray, min_weight: float = 0.05) -> np.ndarray:
-    """Least-squares joint moves (J, 3) for a neutral-mesh displacement (P, 3), in DNA units."""
+def match_joints(dna: DNA, mesh_index: int, displacement: np.ndarray, min_weight: float = 0.05,
+                 fixed: np.ndarray | None = None) -> np.ndarray:
+    """Least-squares joint moves (J, 3) for a neutral-mesh displacement (P, 3), in DNA units. `fixed` (J bools):
+    joints that don't move (those the head shares with the body), whatever their vertices do."""
     m = dna.meshes[mesh_index]
     J = len(dna.definition.joint_names)
     num = np.zeros((J, 3)); den = np.zeros(J)
@@ -295,6 +298,8 @@ def match_joints(dna: DNA, mesh_index: int, displacement: np.ndarray, min_weight
             out[j] = acc[j] / cnt[j]
         elif p != j:
             out[j] = out[p]
+    if fixed is not None:
+        out[np.asarray(fixed, bool)] = 0.0
     return out
 
 
@@ -333,6 +338,102 @@ def lod_transfer(source_rest: np.ndarray, source_delta: np.ndarray, target_rest:
     w = 1.0 / np.maximum(dist, 1e-6)
     w /= w.sum(axis=1, keepdims=True)
     return np.einsum("pk,pki->pi", w, source_delta[idx])
+
+
+def boundary_loops(faces, layout_positions) -> list[np.ndarray]:
+    """The open boundaries of a mesh (its edges that only one face uses), as the position indexes of each connected
+    loop. `faces` are layout indexes per face, as a DNA mesh stores them."""
+    lp = np.asarray(layout_positions, np.int64)
+    if not len(faces):
+        return []
+    ring = [lp[np.asarray(f, np.int64)] for f in faces]
+    a = np.concatenate(ring)
+    b = np.concatenate([np.roll(r, -1) for r in ring])
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    keep = lo != hi
+    n = int(hi.max()) + 1
+    edges, count = np.unique(lo[keep] * n + hi[keep], return_counts=True)
+    edges = edges[count == 1]
+    parent = np.arange(n)
+
+    def root(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for x, y in zip((edges // n).tolist(), (edges % n).tolist()):
+        rx, ry = root(x), root(y)
+        if rx != ry:
+            parent[rx] = ry
+    loops: dict[int, list[int]] = {}
+    for v in sorted(set((edges // n).tolist()) | set((edges % n).tolist())):
+        loops.setdefault(root(v), []).append(v)
+    return [np.array(v, np.intp) for v in loops.values()]
+
+
+def neck_seam(head_points: np.ndarray, head_loops: list[np.ndarray], bodies: list[tuple[np.ndarray, list]],
+              tol: float) -> tuple[np.ndarray, int, np.ndarray]:
+    """Pair a head mesh's open boundary with one body mesh's (`bodies`: (points, boundary loops) per body mesh, all
+    points in one space): (head vertices, which body mesh, the body vertex of each). A head loop counts when one of
+    its vertices is within `tol` of the body mesh's boundary, and then all of them must be, each with a body vertex
+    of its own, and the body loops they touch must be covered whole (a head LOD and the body LOD cut to fit it). Of
+    the body meshes that fit, the one pairing the most vertices wins. Raises ValueError, saying why, when none
+    fits."""
+    head_points = np.asarray(head_points, np.float64)
+    hb = np.concatenate(head_loops) if head_loops else np.zeros(0, np.intp)
+    loop_of = np.concatenate([np.full(len(v), i) for i, v in enumerate(head_loops)]) if head_loops else hb
+    best, why = None, "the head mesh has no open boundary" if not len(hb) else "no open boundary of the head "                                                                              "meets one of the body's"
+    for which, (points, loops) in enumerate(bodies):
+        if not len(hb) or not loops:
+            continue
+        bb = np.concatenate(loops)
+        points = np.asarray(points, np.float64)
+        d = np.linalg.norm(head_points[hb][:, None, :] - points[bb][None, :, :], axis=2)
+        near, dist = d.argmin(1), d.min(1)
+        hit = dist <= tol
+        if not hit.any():
+            continue
+        touched = np.unique(loop_of[hit])
+        sel = np.isin(loop_of, touched)
+        if not hit[sel].all():
+            why = f"{int((~hit[sel]).sum())} vertices of the head's neck boundary are off the body's"
+            continue
+        partners = bb[near[sel]]
+        if len(np.unique(partners)) != len(partners):
+            why = "two vertices of the head's neck boundary meet the same body vertex"
+            continue
+        spare = sum(len(v) for v in loops if np.isin(v, partners).any()) - len(partners)
+        if spare:
+            why = f"the head's neck boundary covers only part of the body's ({spare} of its vertices are left)"
+            continue
+        score = (int(sel.sum()), -float(dist[sel].mean()))
+        if best is None or score > best[0]:
+            best = (score, hb[sel], which, partners)
+    if best is None:
+        raise ValueError(why)
+    return best[1], best[2], best[3]
+
+
+def hold_seam(rest: np.ndarray, new: np.ndarray, seam: np.ndarray, targets: np.ndarray, radius: float) -> np.ndarray:
+    """`new` (P, 3) with the seam vertices (`seam`, indexes) put on `targets`, and every vertex within `radius` of the
+    seam (measured on `rest`) moved by its nearest seam vertex's correction, fading smoothly to none at `radius`."""
+    out = np.array(new, np.float64)
+    seam = np.asarray(seam, np.intp)
+    if not len(seam):
+        return out
+    corr = np.asarray(targets, np.float64) - out[seam]
+    rest = np.asarray(rest, np.float64)
+    anchors = rest[seam]
+    near = np.zeros(len(rest), np.intp); dist = np.zeros(len(rest))
+    for a in range(0, len(rest), 4096):
+        d = np.linalg.norm(rest[a:a + 4096, None, :] - anchors[None, :, :], axis=2)
+        near[a:a + 4096] = d.argmin(1)
+        dist[a:a + 4096] = d.min(1)
+    t = np.clip(dist / radius, 0.0, 1.0) if radius > 0 else (dist > 0).astype(np.float64)
+    fade = 1.0 - t * t * (3.0 - 2.0 * t)          # 1 on the seam, 0 from `radius` on (smoothstep)
+    out += fade[:, None] * corr[near]
+    out[seam] = targets
+    return out
 
 
 def copy_expression_joints(dna: DNA, source: int, target: int) -> int:

@@ -49,12 +49,20 @@ name; running the report with Colours off removes it. The frame and the pose are
   thickness, roll, corner sharpness, push/pull, teeth, lip shift, lips towards teeth and the mouth
   corners. Each frame shows how far its knob can move.
 - **Eyes Look at Aim**, **Board/Aim Follows Head**, **Key Face**, **Reset Face**.
+- **Bake Rig Animation**: keys what the face and body rigs give on every frame of the scene's range
+  (driven bones, head shape keys, wrinkle values) in `MFB_bake_*` actions played by **MFB Bake** NLA
+  tracks, so playback and rendering need no rig running. Your own keys stay. A baked character
+  plays its bake and its rigs stop (*Playing baked animation: Un-bake to edit*): the controls don't
+  move it, and the editors, the game LOD preview and the face-curve export refuse it. **Un-bake**
+  removes the bake and runs the rigs again; bake again after editing. <kbd>Esc</kbd> stops a bake
+  and changes nothing.
 - Dark marks along the eyelid crease when the eyes close: assemble the character again. Characters
   assembled with 1.0.7 or earlier keep normals of the DNA that point into the skin when the face folds.
 
 ## Expression Editor
 - **Neutral Pose**: edit or sculpt the head's Basis, then **Apply Neutral**. Joints follow
-  (least-squares matching) and lower LODs are updated. **Neutral From Mesh** takes the neutral
+  (least-squares matching; the joints the head shares with the body stay) and lower LODs are
+  updated. **Keep Neck Seam** keeps the head's neck seam on the body's, at every LOD. **Neutral From Mesh** takes the neutral
   from a mesh with the head's LOD 0 topology (a wrapped scan, say). **Fit Report** measures how far
   the head's neutral lies from a reference mesh of any topology, over the front of the face: median,
   90th percentile and largest distance in mm, and, with **Colour the Head**, the distances on the

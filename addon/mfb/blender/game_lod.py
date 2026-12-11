@@ -74,7 +74,7 @@ def set_game_lod(arm, dna, lod: int) -> tuple[int, tuple[int, bool] | None]:
     start()'s result when the preview moved."""
     lod = max(0, min(int(lod), dna.descriptor.lod_count - 1))
     arm[PROP_GAME_LOD] = lod
-    if previewing(arm) and preview_lod(arm) != lod:
+    if previewing(arm) and preview_lod(arm) != lod and not rig.baked(arm):    # a baked character's rigs don't run
         return lod, start(arm, dna, lod)
     return lod, None
 
@@ -354,7 +354,9 @@ def stop(arm) -> None:
         if mark and mark.get("owner") == arm:
             del o[PROP_HIDDEN]
     del arm[rig.PROP_LOD_PREVIEW]
-    wrote = _run(arm)                               # a rig whose DNA can't be read leaves its poses to come back
+    # a rig that can't run leaves its poses to come back; a baked character's rigs don't run (what it showed as the
+    # preview started comes back, its bake then plays on)
+    wrote = {"body": False, "head": False} if rig.baked(arm) else _run(arm)
     own = set()                                     # bones the character's rigs have just written
     for kind, ran in wrote.items():
         rt = rig.cached_runtime(arm, kind)
@@ -369,16 +371,19 @@ def stop(arm) -> None:
     rewritten = set(rig.face_meshes(arm)) if wrote["head"] else set()
     written = {o.data for o in rewritten}
     results = {}
-
-    def elsewhere(o) -> bool:
+    def elsewhere(o, idb) -> bool:
         """Whether a mesh is another head's now: one previewing with this id gives it back as that preview ends;
-        another gives it what its face rig gives it now (its bones untouched). If that face rig doesn't run, the
-        mesh gets back what it had."""
+        another gives it what its face rig gives it now (its bones untouched), or, baked, keeps what its bake shows
+        on `idb` (the object's wrinkle values or its shape keys) if its bake has it. If that face rig doesn't run, or
+        the bake doesn't have it, the mesh gets back what it had."""
         other = _head_rig(o, arm)
         if other is None:
             return False
         if other in running:
             return True
+        if rig.baked(other):
+            info = other.get(rig.PROP_BAKE)
+            return any(r.get("id") == idb for r in info.get("strips", []))
         if other not in results:
             try:
                 results[other] = rig.face_result(other)
@@ -406,14 +411,14 @@ def stop(arm) -> None:
             del marks[sid]
             if not marks:
                 del key[rig.PROP_PREVIEW_KEYS]
-        if me in written or any(elsewhere(o) for o in bpy.data.objects if o.data == me):
+        if me in written or any(elsewhere(o, key) for o in bpy.data.objects if o.data == me):
             continue
         for k in key.key_blocks:
             if k.name in values:
                 k.value = float(values[k.name])
         me.update_tag()
     for o, saved in wrinkles:
-        if o is not None and not (o in rewritten and o.get("mfb_wrinkles")) and not elsewhere(o):
+        if o is not None and not (o in rewritten and o.get("mfb_wrinkles")) and not elsewhere(o, o):
             rig.set_map_values(o, saved)
             o.update_tag()
     if maps is not None and not wrote["head"]:
