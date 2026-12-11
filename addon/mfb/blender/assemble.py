@@ -17,6 +17,7 @@ from .build import (PROP_DNA_PATH, PROP_ROLE, BuildOptions, build_armature, buil
 
 PROP_HEAD_DNA = "mfb_head_dna"
 PROP_TEXTURES = "mfb_textures"
+PROP_SKIN = "mfb_skin"            # on an armature: {role: its LOD 0 skin mesh object}, set at assembly
 IMAGE_EXTS = {".png", ".tga", ".tif", ".tiff", ".exr", ".jpg", ".jpeg", ".dds"}
 
 
@@ -231,6 +232,7 @@ def assemble(opts: AssembleOptions) -> dict:
     # meshes, one collection per LOD
     build_opts = BuildOptions(lods=opts.lods, mesh_filter=opts.mesh_filter,
                               blend_shapes=opts.blend_shapes, metres=opts.metres)
+    skins = {"body": [], "head": []}
     for role, dna in (("body", body), ("head", head)):
         if dna is None:
             continue
@@ -246,6 +248,16 @@ def assemble(opts: AssembleOptions) -> dict:
                 obj = build_mesh(dna, spaces[role], int(mi), coll, armatures[role], build_opts)
                 obj[PROP_ROLE] = role
                 result["meshes"].append(obj)
+                if lod == 0:
+                    skins[role].append((mname == f"{role}_lod0_mesh", len(obj.data.vertices), obj))
+        if skins[role]:                 # the LOD 0 skin: <role>_lod0_mesh, else (a body DNA) its largest mesh
+            best = max(skins[role], key=lambda s: s[:2])
+            if best[0] or role == "body":
+                record = armatures[role].get(PROP_SKIN)
+                if record is None:
+                    armatures[role][PROP_SKIN] = {}
+                    record = armatures[role][PROP_SKIN]
+                record[role] = best[2]
     # show only the lowest LOD chosen
     lowest = min(opts.lods)
     for child in root.children:

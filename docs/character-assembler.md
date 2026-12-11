@@ -81,6 +81,56 @@ keys of bound meshes alone.
 The character's own meshes are never changed, and a hidden body stays in the rig:
 **Export to Unreal** still writes it. Run Bind to Body again after you move or reshape a mesh.
 
+### Check where the skin shows through: Penetration Report
+
+**Penetration Report** (under **Bind to Body**) finds the vertices of your meshes that go under
+the character's skin, at the current frame or over a range of frames. The skin is the character's
+LOD 0 body mesh and LOD 0 head mesh (on the same rig, or on the head rig with separate skeletons),
+hidden or not.
+
+1. **Select your meshes** (the ones you bound, or any others, a copy of the body too), in
+   **Object Mode**.
+2. **Click Penetration Report** and choose the options:
+   - **Rig**: the character's armature (the active one, the only one in the scene, or the one your
+     meshes are bound to).
+   - **Frame Range**: check each frame from **Start** to **End**, every **Step** frames, as the
+     animation poses it. It starts on the frame range of the rig's action, or of the scene. Off: the
+     current frame only, as it shows, changes you haven't keyed included.
+   - **Count Crossing Faces**: also count the faces of your meshes that cut through the skin with
+     none of their vertices under it.
+   - **Colour the Garments** and **Red At (mm)**: colour each mesh at the worst frame, in an
+     `MFB Penetration` colour attribute. Blue-grey is above the skin, yellow to red is under it (red
+     at Red At and deeper), magenta is ambiguous. Show it with **Viewport Shading → Color →
+     Attribute**.
+3. **Click OK.** The status bar says how many vertices go under the skin, the deepest one (its
+   mesh, its vertex number and its depth in mm), the frame where it is deepest, and the skin meshes
+   it checked against. The same figures are stored on the armature, as `mfb_penetration_report`.
+
+Each vertex is measured, as the meshes show at that frame (pose, shape keys, modifiers), to the
+nearest point of the skin's surface: under the skin when it lies on the inner side of the skin
+there, deeper than 0.01 mm. The head and the body meet at the neck, where they make one closed
+skin. Where the skin has an open edge (the body's neck without the head, or a neck seam an edit
+moved), a vertex nearest that edge could be on either side: it is counted as **ambiguous**, never
+as under the skin. The report gives back the frame, every value the animation writes (with your
+changes that aren't keyed), and the skin's visibility.
+
+The character's own LOD 0 body and head stay the skin even when selected: the Character Assembler
+records them on the rig. A copy of them (Shift+D) can be checked as a garment. A character assembled
+with an earlier version has no such record: with copies of its body or head on the rig, the report
+can't tell them from the original and refuses.
+
+A modifier that isn't a deformer (Subdivision, Triangulate, Geometry Nodes…), on in the viewport,
+may add, remove or reorder a mesh's vertices. At the current frame, such a mesh is measured as it
+shows (its vertex numbers are those of that mesh) and not coloured. Over a range it is refused,
+since a vertex number must mean one vertex at every frame. A mesh that shares its data with other
+objects isn't coloured either. The report's colour attribute (**MFB Penetration**, or
+**MFB Penetration.001** when you already have one of that name) is a diagnostic: it stays the
+report's even if you paint over it or edit the mesh, the next report replaces it, and **Export to
+Unreal** leaves it out. Don't paint in it: add a colour attribute of your own, under another name,
+which the report never touches and which still goes to Unreal. The report keeps the name it used: a
+point colour attribute you make under that name is the report's too. To give that name back, run
+the report with **Colours** off.
+
 ## If something doesn't work
 
 - **Assemble is greyed out.** Switch to Object Mode, and make sure **Head** or **Body** is ticked
@@ -122,6 +172,31 @@ The character's own meshes are never changed, and a hidden body stays in the rig
 - **A glove or a shoe moves with the wrong finger or toe.** A vertex between two fingers or toes
   can be nearer the next one, and takes its weights (the body's toes touch). Paint those vertices
   by hand in Weight Paint.
+- **The Penetration Report counts vertices at the toes or between the fingers.** The body's toes
+  touch at rest, so a mesh that follows the skin closely there is under the next toe. Look at the
+  colours: what counts is where the skin shows through your garment.
+- **The Penetration Report finds little at a bent elbow or knee.** A mesh bound with Bind to Body
+  follows the skin, so it stays above the skin nearest to it even where the arm folds into itself.
+  Faces that cut through the skin with no vertex under it are counted apart: keep **Count Crossing
+  Faces** on.
+- **"… vertices are nearest an open edge of the skin".** The rig has no head mesh (assemble with
+  **Combine Skeletons**), or the head's neck no longer meets the body's (an edit of one of them
+  alone). Those vertices are left out of the count.
+- **"… not coloured"** or **"… its colours aren't changed".** A modifier may change or reorder the
+  mesh's vertices (turn it off in the viewport to colour the mesh), or the mesh shares its data with
+  other objects (make it single user: **Object → Relations → Make Single User**).
+- **"… may change or reorder its vertices from frame to frame".** Over a range, turn off in the
+  viewport the modifiers that aren't deformers, or check one frame at a time.
+- **"The character has no LOD 0 … mesh".** Assemble the character with LOD 0.
+- **"The character's skin can't be found".** The LOD 0 body or head that the Character Assembler
+  built was taken off the rig, moved out of its LOD 0 collection, or deleted. The report never takes
+  another mesh in its place: parent it to the rig again, in its LOD 0 collection, or assemble the
+  character again.
+- **"… are all LOD 0 body meshes of the character, and this rig doesn't record which is its
+  own".** The character was assembled with an earlier version: delete the copies of the body or
+  head, or take them off the rig (**Object → Parent → Clear Parent**), or assemble it again.
+- **"… isn't in the view layer".** Include the collection that holds the mesh or the rig's body
+  (its checkbox in the Outliner).
 - **Hair stretches at the neck, or a collar turns with the head.** Move **Band Start** and
   **Band End**, or mark only the hair with a vertex group (**Hair: Vertex Group**).
 

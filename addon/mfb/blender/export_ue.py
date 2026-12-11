@@ -17,6 +17,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
 from ..core.fit import owned_colours as fit_colours
+from ..core.penetration import owned_colours as penetration_colours
 from ..dna.reader import read_dna
 from ..dna.writer import write_dna
 from . import game_lod, rig
@@ -262,6 +263,9 @@ def export_character_fbx(path: Path, armature, meshes, joints=None, *, strict: b
             ob = src.copy()
             ob.data = src.data.copy()
             datas.append(ob.data)
+            report = penetration_colours(ob.data)          # the Penetration Report's colours stay in Blender
+            if report is not None:
+                ob.data.color_attributes.remove(report)
             fit = fit_colours(ob.data)
             if fit is not None:                       # the Fit Report's display, not the character's
                 ob.data.color_attributes.remove(fit)

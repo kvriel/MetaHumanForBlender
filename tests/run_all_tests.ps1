@@ -73,5 +73,7 @@ Run-Suite "Updates (Blender)" { & $blender -b --factory-startup --python-exit-co
 Run-Suite "Bind maths" { & $py tests\bind_core_test.py }
 Run-Suite "Bind to Body (Blender)" { & $blender -b --factory-startup --python tests\blender_bind_test.py -- $arch "$out\bind" }
 Run-Suite "Left-handed DNA (Blender)" { & $blender -b --factory-startup --python tests\blender_handedness_test.py -- $arch "$out\handedness" @leftFiles }
+Run-Suite "Penetration maths" { & $py tests\penetration_core_test.py }
+Run-Suite "Penetration Report (Blender)" { & $blender -b --factory-startup --python tests\blender_penetration_test.py -- $arch "$out\penetration" }
 Run-Suite "Unreal export (Blender)" { & $blender -b --factory-startup --python tests\blender_export_test.py -- $arch "$out\ue_export" $tmpl }
 Run-Suite "Unreal face curves script" { & $py tests\face_curves_script_test.py }
