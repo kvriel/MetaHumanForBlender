@@ -4,7 +4,7 @@
 #   MetaHuman-for-Blender-<version>-macOS.zip    macOS installer (double-click .command scripts)
 # The version comes from addon\mfb\blender_manifest.toml.
 # Usage: powershell -File installer\build_installers.ps1
-# Needs Blender 4.2+ and Inno Setup 6 (winget install JRSoftware.InnoSetup). Set BLENDER or ISCC
+# Needs Blender 4.2+ and Inno Setup 6.7 or newer (winget install JRSoftware.InnoSetup). Set BLENDER or ISCC
 # to point at them if they are not in the usual place.
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent

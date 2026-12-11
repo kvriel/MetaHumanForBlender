@@ -90,11 +90,18 @@ jobs:
           $blender = (Get-ChildItem "${{ runner.temp }}\blender" -Recurse -Filter blender.exe | Select-Object -First 1).FullName
           if (-not $blender) { throw "blender.exe not found" }
           "BLENDER=$blender" >> $env:GITHUB_ENV
+          # The installer needs Inno Setup 6.7 or newer (dark style with a background image); the runner's
+          # may be older or missing.
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
+          # ISCC.exe has no version number; Inno Setup's own uninstaller, next to it, has.
+          $isUninst = Join-Path (Split-Path $iscc) "unins000.exe"
+          $isccVersion = { if (Test-Path $isUninst) { [version](Get-Item $isUninst).VersionInfo.ProductVersion } else { [version]"0.0" } }
+          if ((& $isccVersion) -lt [version]"6.7") {
+            choco upgrade innosetup -y --no-progress
           }
           if (-not (Test-Path $iscc)) { throw "Inno Setup not found" }
+          if ((& $isccVersion) -lt [version]"6.7") { throw "Inno Setup $(& $isccVersion) is older than 6.7" }
+          "Inno Setup $(& $isccVersion)"
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build the extension and installers
