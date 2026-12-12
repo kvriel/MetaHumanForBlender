@@ -37,6 +37,14 @@ apart (ambiguous), and so are faces crossing the skin with no vertex under it. O
 the meshes at the worst frame (`MFB Penetration`, left out of Export to Unreal). That attribute is a
 diagnostic: it stays the report's even painted over, so paint in an attribute of your own under another
 name; running the report with Colours off removes it. The frame and the pose are given back.
+**Find Covered Skin** (under Bind to Body): marks the LOD 0 body's skin that the selected garments
+cover, in the vertex group `MFB Hidden Skin` (1 = hidden), for Export to Unreal to write the mask Unreal
+removes it with. Select the whole outfit but its see-through garments, in the rest pose.
+**Max Distance**: how far a garment still covers; **Start Depth**: how far it may go under the skin;
+**Margin**: the band of skin kept along the garments' edges. Garments are read without their modifiers other than Armature. Correct the mark in
+Weight Paint, and check cuffs, neckline, waist and see-through parts in other poses. Run it again after
+you reshape a garment: the earlier mark's group stays beside the new one (`MFB Hidden Skin.001`) unless
+**Replace** is ticked.
 
 ## Face Rig
 - **Face Board / Raw Attributes**: animate the board knobs, or the raw control attributes on
@@ -129,8 +137,11 @@ The character FBX holds every mesh the rig deforms: its children and the meshes 
 modifier on it, hidden ones included. **Selected Meshes Only** writes just the selected ones; without a
 head mesh among them, the head DNA and face curves are left out. **Skeleton: Body Only** writes the body
 DNA's joints and hierarchy, without the face joints, for clothes that follow the body in Unreal
-(`metahuman_base_skel`); vertices left without weights are reported. The export works on copies: the scene
-is left unchanged. Scripts can call `export_ue.export_character_fbx(path, rig, meshes, joints=None, *, strict=False)`, with
+(`metahuman_base_skel`); vertices left without weights are reported. With skin marked by Find Covered
+Skin, the mask `<name>_body_hidden_faces.png` is written too, when every garment it was made with is exported
+with its skinning: in Unreal, turn the texture's sRGB off and set it as the clothing item's Body Hidden Face Map
+Texture (MetaHuman clothing items only, not a garment added by hand to a Blueprint). The export works on
+copies: the scene is left unchanged. Scripts can call `export_ue.export_character_fbx(path, rig, meshes, joints=None, *, strict=False)`, with
 `export_ue.export_meshes(rig, scene)` and `export_ue.body_joints(rig)`.
 
 ## Not included
